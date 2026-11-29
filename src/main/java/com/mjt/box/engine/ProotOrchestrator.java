@@ -49,6 +49,13 @@ public class ProotOrchestrator {
         if (resolvedRootfs.isDirectory() && !guestRoot.exists()) {
             guestRoot.mkdirs();
         }
+        File guestTmp = new File(resolvedRootfs, "tmp");
+        if (resolvedRootfs.isDirectory()) {
+            guestTmp.mkdirs();
+            guestTmp.setReadable(true, false);
+            guestTmp.setWritable(true, false);
+            guestTmp.setExecutable(true, false);
+        }
         // Lấy thư mục hiện tại của Host / PluginDataFolder
         String hostWorkspace = baseDir.getAbsolutePath();
 
@@ -77,20 +84,50 @@ public class ProotOrchestrator {
         }
 
         // ==========================================
-        // [AUTO-PATCH] for alpine (musl libc Java libjli.so fix)
+        // [AUTO-PATCH] for alpine (musl libc Java libjli.so + security perms fix)
         // ==========================================
         if (rootfsDir.contains("alpine")) {
             try {
                 // Tự động cấu hình dynamic linker musl để tìm thấy libjli.so của OpenJDK
+                StringBuilder ldBuilder = new StringBuilder(
+                        "/lib\n/usr/local/lib\n/usr/lib\n/usr/lib/jvm/default-jvm/lib/jli\n/usr/lib/jvm/default-jvm/lib\n");
+                File jvmDir = new File(resolvedRootfs, "usr/lib/jvm");
+                if (jvmDir.isDirectory()) {
+                    File[] jvms = jvmDir.listFiles();
+                    if (jvms != null) {
+                        for (File jvm : jvms) {
+                            if (jvm.isDirectory() && !"default-jvm".equals(jvm.getName())) {
+                                String base = "/usr/lib/jvm/" + jvm.getName();
+                                ldBuilder.append(base).append("/lib/jli\n")
+                                        .append(base).append("/lib\n");
+                            }
+                            // Đảm bảo thư mục policy/unlimited đọc được bình thường trong PRoot
+                            File policyUnlimited = new File(jvm, "conf/security/policy/unlimited");
+                            if (policyUnlimited.isDirectory()) {
+                                File confDir = new File(jvm, "conf");
+                                File secDir = new File(confDir, "security");
+                                File polDir = new File(secDir, "policy");
+                                for (File d : new File[]{confDir, secDir, polDir, policyUnlimited}) {
+                                    d.setReadable(true, false);
+                                    d.setExecutable(true, false);
+                                }
+                                File[] policyFiles = policyUnlimited.listFiles();
+                                if (policyFiles != null) {
+                                    for (File pf : policyFiles) {
+                                        pf.setReadable(true, false);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 File etcDir = new File(resolvedRootfs, "etc");
                 if (etcDir.exists()) {
                     String[] arches = {"x86_64", "aarch64", "armhf", "armv7"};
-                    String ldPaths = "/lib\n/usr/local/lib\n/usr/lib\n/usr/lib/jvm/default-jvm/lib/jli\n/usr/lib/jvm/default-jvm/lib\n";
+                    String ldPaths = ldBuilder.toString();
                     for (String arch : arches) {
                         File ldPathFile = new File(etcDir, "ld-musl-" + arch + ".path");
-                        if (!ldPathFile.exists()) {
-                            java.nio.file.Files.writeString(ldPathFile.toPath(), ldPaths);
-                        }
+                        java.nio.file.Files.writeString(ldPathFile.toPath(), ldPaths);
                     }
                 }
             } catch (Exception e) {
@@ -174,7 +211,20 @@ public class ProotOrchestrator {
         pb.environment().put("PROOT_NO_SECCOMP", "1");
 
         if (rootfsDir.contains("alpine")) {
-            pb.environment().put("LD_LIBRARY_PATH", "/lib:/usr/local/lib:/usr/lib:/usr/lib/jvm/default-jvm/lib/jli:/usr/lib/jvm/default-jvm/lib");
+            StringBuilder ldEnv = new StringBuilder("/lib:/usr/local/lib:/usr/lib:/usr/lib/jvm/default-jvm/lib/jli:/usr/lib/jvm/default-jvm/lib");
+            File jvmDir = new File(resolvedRootfs, "usr/lib/jvm");
+            if (jvmDir.isDirectory()) {
+                File[] jvms = jvmDir.listFiles();
+                if (jvms != null) {
+                    for (File jvm : jvms) {
+                        if (jvm.isDirectory() && !"default-jvm".equals(jvm.getName())) {
+                            ldEnv.append(":/usr/lib/jvm/").append(jvm.getName()).append("/lib/jli")
+                                 .append(":/usr/lib/jvm/").append(jvm.getName()).append("/lib");
+                        }
+                    }
+                }
+            }
+            pb.environment().put("LD_LIBRARY_PATH", ldEnv.toString());
         }
 
         boolean disableInteractive = ConfigManager.getBoolean("debian-frontend-noninteractive", true);

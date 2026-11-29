@@ -151,6 +151,7 @@ public class ServerMain {
             targetShell = parts.length > 1 ? parts[1] : "/bin/sh";
 
             File rootfsDir = MjtPaths.resolve(targetRootfs);
+            DistroProvisioner.ensureCompatibleProotIfPresent();
             File prootBinary = MjtPaths.resolve("proot");
 
             if (DistroProvisioner.isRootfsHealthy(rootfsDir, targetShell)
