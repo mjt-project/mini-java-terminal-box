@@ -297,7 +297,7 @@ public class MjtPaperPlugin extends JavaPlugin {
             return;
         }
 
-        boolean hasProfile = MjtPaths.resolve(".mjt-profile").exists();
+        boolean hasProfile = MjtPaths.resolveProfileFile().exists();
         String autoBoot = ConfigManager.get("auto-boot-os", "");
         if (!hasProfile && autoBoot.isEmpty()) {
             OutputLogger.info(
@@ -450,7 +450,7 @@ public class MjtPaperPlugin extends JavaPlugin {
         }
         startVirtualNetwork();
         sender.sendMessage("[MJT] Đã nạp lại mjt.conf, " + StartupScriptManager.STARTUP_FILE
-                + ", " + ServiceConfigManager.SERVER_CONFIG_FILE
+                + ", " + ServiceConfigManager.SERVICE_CONFIG_FILE
                 + " và " + NetworkConfig.CONFIG_FILE + " (Mux port="
                 + (networkManager != null ? networkManager.getActiveMultiplexerPort() : -1) + ").");
     }

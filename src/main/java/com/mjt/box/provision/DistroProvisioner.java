@@ -39,7 +39,8 @@ public class DistroProvisioner {
     private static final String STATIC_BUSYBOX_X86_URL = "https://busybox.net/downloads/binaries/1.35.0-i686-linux-musl/busybox";
     private static final String ALPINE_REPO_BASE = "https://dl-cdn.alpinelinux.org/alpine/v3.24/";
     private static final String PROOT_GITLAB_X64_URL = "https://proot.gitlab.io/proot/bin/proot";
-    private static final String PROOT_VERSION_MARKER = ".mjt-proot-version";
+    private static final String PROOT_VERSION_MARKER = "proot-version";
+    private static final String LEGACY_PROOT_VERSION_MARKER = ".mjt-proot-version";
 
     /**
      * Hàm lõi điều phối toàn bộ luồng cài đặt
@@ -55,8 +56,13 @@ public class DistroProvisioner {
         // 2. Chuẩn bị lõi thực thi PRoot (ưu tiên bản 5.4+ hỗ trợ statx cho Java 21/25)
         ensureCompatibleProot();
 
-        // 3. Chuẩn bị Hệ thống tệp gốc (Rootfs)
-        String targetDirName = manifest.getId() + "-fs";
+        // 3. Chuẩn bị Hệ thống tệp gốc (Rootfs) tại .mjt-box/roots/<distroId>-fs
+        String leafDirName = manifest.getId() + "-fs";
+        String targetDirName = MjtPaths.normalizeAndMigrateRootfsPath(leafDirName);
+        if (!targetDirName.startsWith(MjtPaths.ROOTS_DIR + "/")) {
+            targetDirName = MjtPaths.ROOTS_DIR + "/" + leafDirName;
+        }
+        MjtPaths.getRootsDir();
         File rootfsDir = MjtPaths.resolve(targetDirName);
 
         if (rootfsDir.exists() && !isRootfsHealthy(rootfsDir, manifest.getShellPath())) {
@@ -69,7 +75,10 @@ public class DistroProvisioner {
             // Lấy URL và trích xuất tên file (VD: ubuntu-base.tar.gz)
             String rootfsUrl = manifest.getDownloadUrl();
             String fileName = rootfsUrl.substring(rootfsUrl.lastIndexOf('/') + 1);
-            File archiveFile = MjtPaths.resolve(fileName);
+            File archiveFile = MjtPaths.resolveInMjtDir("tmp/" + fileName);
+            if (archiveFile.getParentFile() != null && !archiveFile.getParentFile().exists()) {
+                archiveFile.getParentFile().mkdirs();
+            }
 
             if (!archiveFile.exists() || archiveFile.length() == 0) {
                 OutputLogger.info("Đang kết nối đến máy chủ kho lưu trữ gốc...");
@@ -142,6 +151,48 @@ public class DistroProvisioner {
     }
 
     /**
+     * Giải quyết đường dẫn tương đối bên trong thư mục .mjt-box của runtime (né lồng .mjt-box/.mjt-box trên Termux HOME).
+     */
+    private static File resolveInRuntimeMjtDir(String subPath) {
+        File execDir = resolveRuntimeExecDir();
+        if (execDir.equals(MjtPaths.getBaseDir())) {
+            return MjtPaths.resolveInMjtDir(subPath);
+        }
+        if (MjtPaths.MJT_DIR.equals(execDir.getName())) {
+            return new File(execDir, subPath);
+        }
+        return new File(new File(execDir, MjtPaths.MJT_DIR), subPath);
+    }
+
+    /**
+     * Đường dẫn nhị phân PRoot chuẩn tại .mjt-box/proot/bin/proot (tự động di chuyển bản cũ ngoài gốc nếu có).
+     */
+    private static File resolveLocalProotBinary() {
+        File canonical = resolveInRuntimeMjtDir("proot/bin/proot");
+        if (!canonical.exists()) {
+            File[] legacyCandidates = {
+                    resolveExecutableHelper("proot"),
+                    resolveInRuntimeMjtDir("proot-bin")
+            };
+            for (File legacy : legacyCandidates) {
+                if (legacy.isFile() && legacy.length() > 0) {
+                    File parent = canonical.getParentFile();
+                    if (parent != null && !parent.exists()) {
+                        parent.mkdirs();
+                    }
+                    try {
+                        Files.move(legacy.toPath(), canonical.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                        canonical.setExecutable(true, false);
+                        break;
+                    } catch (IOException ignored) {
+                    }
+                }
+            }
+        }
+        return canonical;
+    }
+
+    /**
      * Tạo/trả về thư mục PROOT_TMP_DIR khả ghi nằm trên phân vùng có quyền thực thi.
      */
     public static File resolveProotTmpDir() {
@@ -150,7 +201,15 @@ public class DistroProvisioner {
         if (profile.isTermux() && profile.getTermuxPrefix() != null && !profile.getTermuxPrefix().isEmpty()) {
             candidate = new File(profile.getTermuxPrefix(), "tmp/mjt-proot");
         } else {
-            candidate = new File(resolveRuntimeExecDir(), ".mjt-proot-tmp");
+            File execDir = resolveRuntimeExecDir();
+            File legacyTmp = new File(execDir, ".mjt-proot-tmp");
+            if (legacyTmp.isDirectory()) {
+                String[] leftover = legacyTmp.list();
+                if (leftover == null || leftover.length == 0) {
+                    legacyTmp.delete();
+                }
+            }
+            candidate = resolveInRuntimeMjtDir("proot-tmp");
         }
         if (!candidate.exists()) {
             candidate.mkdirs();
@@ -173,7 +232,7 @@ public class DistroProvisioner {
      */
     public static void ensureCompatibleProotIfPresent() {
         HostProfile profile = HardwareProber.probeHost();
-        File localProot = resolveExecutableHelper("proot");
+        File localProot = resolveLocalProotBinary();
         if (!localProot.exists() && !profile.isTermux()) {
             return;
         }
@@ -211,8 +270,8 @@ public class DistroProvisioner {
             }
         }
 
-        File prootFile = resolveExecutableHelper("proot");
-        File markerFile = resolveExecutableHelper(PROOT_VERSION_MARKER);
+        File prootFile = resolveLocalProotBinary();
+        File markerFile = resolveProotVersionMarkerFile();
 
         if (prootFile.exists() && prootFile.length() > 0 && isProotUsable(prootFile, markerFile, profile)) {
             if (!prootFile.canExecute()) {
@@ -360,14 +419,44 @@ public class DistroProvisioner {
         }
         String verText = readProcessOutput(prootFile.getAbsolutePath(), "--version");
         if (supportsStatxProotVersion(verText)) {
-            try {
-                Files.writeString(markerFile.toPath(),
-                        "arch=" + targetArch + "|detected:" + verText.trim(), StandardCharsets.UTF_8);
-            } catch (IOException ignored) {
-            }
+            writeProotMarkerQuietly(markerFile, "arch=" + targetArch + "|detected:" + verText.trim());
             return true;
         }
         return false;
+    }
+
+    private static File resolveProotVersionMarkerFile() {
+        File canonical = resolveInRuntimeMjtDir(PROOT_VERSION_MARKER);
+        File[] legacyCandidates = {
+                resolveExecutableHelper(".mjt/proot-version"),
+                resolveExecutableHelper(LEGACY_PROOT_VERSION_MARKER)
+        };
+        for (File legacy : legacyCandidates) {
+            if (!canonical.exists() && legacy.isFile()) {
+                File parent = canonical.getParentFile();
+                if (parent != null && !parent.exists()) {
+                    parent.mkdirs();
+                }
+                try {
+                    Files.move(legacy.toPath(), canonical.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    break;
+                } catch (Exception ignored) {
+                    return legacy;
+                }
+            }
+        }
+        return canonical;
+    }
+
+    private static void writeProotMarkerQuietly(File markerFile, String content) {
+        try {
+            File parent = markerFile.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
+            Files.writeString(markerFile.toPath(), content, StandardCharsets.UTF_8);
+        } catch (IOException ignored) {
+        }
     }
 
     private static boolean canExecuteProotVersion(File prootBin) {
@@ -431,6 +520,9 @@ public class DistroProvisioner {
     }
 
     private static void installModernProot(File prootFile, File markerFile, HostProfile profile) throws Exception {
+        if (prootFile.getParentFile() != null && !prootFile.getParentFile().exists()) {
+            prootFile.getParentFile().mkdirs();
+        }
         String arch = profile.getCpuArch();
         OutputLogger.info("Đang kết nối kho lưu trữ lõi PRoot cho CPU: " + arch
                 + " (" + profile.getEnvironment().getDisplayName() + ")");
@@ -440,8 +532,7 @@ public class DistroProvisioner {
         try {
             String apkVer = fetchAlpineApkBinary("community", "proot-static", "usr/bin/proot.static",
                     arch, prootFile, "PRoot Static", 100_000);
-            Files.writeString(markerFile.toPath(),
-                    "arch=" + arch + "|proot-static:" + apkVer, StandardCharsets.UTF_8);
+            writeProotMarkerQuietly(markerFile, "arch=" + arch + "|proot-static:" + apkVer);
             return;
         } catch (Exception e) {
             alpineError = e;
@@ -456,8 +547,7 @@ public class DistroProvisioner {
                 downloadFile(PROOT_GITLAB_X64_URL, tmpGitLab.toPath(), "Lõi PRoot (GitLab CI)");
                 if (HardwareProber.isElfFileCompatibleWithArch(tmpGitLab.toPath(), arch)) {
                     Files.move(tmpGitLab.toPath(), prootFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                    Files.writeString(markerFile.toPath(),
-                            "arch=" + arch + "|gitlab-ci:statx", StandardCharsets.UTF_8);
+                    writeProotMarkerQuietly(markerFile, "arch=" + arch + "|gitlab-ci:statx");
                     return;
                 }
             } catch (Exception e) {
@@ -476,7 +566,7 @@ public class DistroProvisioner {
                 throw new IOException("Binary tải về không khớp kiến trúc ELF " + arch);
             }
             Files.move(tmpLegacy.toPath(), prootFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            Files.writeString(markerFile.toPath(), "arch=" + arch + "|legacy", StandardCharsets.UTF_8);
+            writeProotMarkerQuietly(markerFile, "arch=" + arch + "|legacy");
         } catch (Exception legacyErr) {
             if (alpineError != null) {
                 legacyErr.addSuppressed(alpineError);
@@ -492,12 +582,17 @@ public class DistroProvisioner {
                                                int minBytes) throws Exception {
         String alpineArch = toAlpineArch(normalizedArch);
         String repoUrl = ALPINE_REPO_BASE + repoSection + "/" + alpineArch + "/";
-        File execDir = targetFile.getParentFile() != null ? targetFile.getParentFile() : resolveRuntimeExecDir();
-        execDir.mkdirs();
+        if (targetFile.getParentFile() != null && !targetFile.getParentFile().exists()) {
+            targetFile.getParentFile().mkdirs();
+        }
+        File tmpDir = resolveInRuntimeMjtDir("tmp");
+        if (!tmpDir.exists()) {
+            tmpDir.mkdirs();
+        }
 
-        File indexGzFile = new File(execDir, ".mjt-" + packageName + "-apkindex.tmp.tar.gz");
-        File apkFile = new File(execDir, ".mjt-" + packageName + ".tmp.apk");
-        File extractedTmp = new File(execDir, targetFile.getName() + ".extract.tmp");
+        File indexGzFile = new File(tmpDir, packageName + "-apkindex.tmp.tar.gz");
+        File apkFile = new File(tmpDir, packageName + ".tmp.apk");
+        File extractedTmp = new File(tmpDir, targetFile.getName() + ".extract.tmp");
 
         try {
             downloadFile(repoUrl + "APKINDEX.tar.gz", indexGzFile.toPath(), "Chỉ mục " + displayPrefix + " (Alpine)");
@@ -784,15 +879,15 @@ public class DistroProvisioner {
     // ==========================================
 
     private static void extractArchive(File archiveFile, File stagingDir) throws Exception {
-        String archiveName = archiveFile.getName();
-        String stagingName = stagingDir.getName();
-        String lower = archiveName.toLowerCase(Locale.ROOT);
+        String archiveArg = archiveFile.getAbsolutePath();
+        String stagingArg = stagingDir.getAbsolutePath();
+        String lower = archiveFile.getName().toLowerCase(Locale.ROOT);
 
         ProcessBuilder pb;
         if (lower.endsWith(".tar.xz") || lower.endsWith(".txz")) {
-            pb = buildTarXzExtractor(archiveName, stagingName);
+            pb = buildTarXzExtractor(archiveArg, stagingArg);
         } else {
-            pb = new ProcessBuilder("tar", "-xf", archiveName, "-C", stagingName);
+            pb = new ProcessBuilder("tar", "-xf", archiveArg, "-C", stagingArg);
         }
 
         pb.directory(MjtPaths.getBaseDir()).redirectErrorStream(true);
@@ -841,7 +936,27 @@ public class DistroProvisioner {
         }
 
         String arch = HardwareProber.getSystemArchitecture();
-        File busyboxBin = resolveExecutableHelper(".mjt-busybox");
+        File busyboxBin = resolveInRuntimeMjtDir("busybox");
+        File[] legacyBusyboxes = {
+                resolveExecutableHelper(".mjt/busybox"),
+                resolveExecutableHelper(".mjt-busybox")
+        };
+        for (File legacyBusybox : legacyBusyboxes) {
+            if (!busyboxBin.exists() && legacyBusybox.isFile()) {
+                File bbParent = busyboxBin.getParentFile();
+                if (bbParent != null && !bbParent.exists()) {
+                    bbParent.mkdirs();
+                }
+                try {
+                    Files.move(legacyBusybox.toPath(), busyboxBin.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    break;
+                } catch (IOException ignored) {
+                }
+            }
+        }
+        if (busyboxBin.getParentFile() != null && !busyboxBin.getParentFile().exists()) {
+            busyboxBin.getParentFile().mkdirs();
+        }
         boolean validBusybox = busyboxBin.exists() && busyboxBin.length() > 0
                 && HardwareProber.isElfFileCompatibleWithArch(busyboxBin.toPath(), arch);
         if (!validBusybox) {

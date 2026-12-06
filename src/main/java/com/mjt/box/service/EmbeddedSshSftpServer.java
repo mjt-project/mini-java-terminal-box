@@ -658,7 +658,7 @@ public class EmbeddedSshSftpServer {
             String[] active = ProotOrchestrator.readHealthyActiveProfile();
             boolean usingProot = active != null && !"host".equals(sshConfig.getShellMode());
             String envDesc = usingProot
-                    ? "Linux PRoot (" + active[0] + ")"
+                    ? "Linux PRoot (" + new java.io.File(active[0]).getName() + ")"
                     : "Host Shell (" + System.getProperty("os.name") + ")";
             String ptyStatus = spec.realPty
                     ? " | PTY: " + spec.ptyMethod

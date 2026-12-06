@@ -16,13 +16,15 @@ import java.util.Locale;
 public class StartupScriptManager {
 
     public static final String STARTUP_FILE = "startup-commands.sh";
-    public static final String RESTART_MARKER_FILE = ".mjt-restart-request";
+    public static final String RESTART_MARKER_FILE = MjtPaths.MJT_DIR + "/restart-request";
+    private static final String LEGACY_RESTART_MARKER_FILE = ".mjt-restart-request";
 
     public static File getStartupFile() {
         return MjtPaths.resolve(STARTUP_FILE);
     }
 
     public static File getRestartMarkerFile() {
+        MjtPaths.getMjtDir();
         return MjtPaths.resolve(RESTART_MARKER_FILE);
     }
 
@@ -108,18 +110,26 @@ public class StartupScriptManager {
 
     public static boolean consumeRestartMarker() {
         File marker = getRestartMarkerFile();
+        File legacyMjt = MjtPaths.resolve(".mjt/restart-request");
+        File legacyRoot = MjtPaths.resolve(LEGACY_RESTART_MARKER_FILE);
+        boolean found = false;
         if (marker.exists()) {
             marker.delete();
-            return true;
+            found = true;
         }
-        return false;
+        if (legacyMjt.exists()) {
+            legacyMjt.delete();
+            found = true;
+        }
+        if (legacyRoot.exists()) {
+            legacyRoot.delete();
+            found = true;
+        }
+        return found;
     }
 
     public static void clearRestartMarker() {
-        File marker = getRestartMarkerFile();
-        if (marker.exists()) {
-            marker.delete();
-        }
+        consumeRestartMarker();
     }
 
     public static boolean isAffirmative(String input) {

@@ -63,7 +63,7 @@ mjt-box/
                 ├── service/                 # TẦNG 7: DỊCH VỤ TÍCH HỢP (SSH / SFTP / FTP)
                 │   ├── ServiceType.java     # Định danh SSH, SFTP, FTP và cổng tiêu chuẩn/dự phòng
                 │   ├── ServiceConfig.java   # Mô hình cấu hình dịch vụ (enabled, smartplex route, auth, ip, port)
-                │   ├── ServiceConfigManager.java # Tự tạo & nạp config/server.conf (gộp SSH/SFTP/FTP)
+                │   ├── ServiceConfigManager.java # Tự tạo & nạp config/service.conf (thống nhất SSH/SFTP/FTP)
                 │   ├── EmbeddedSshSftpServer.java # Máy chủ SSH + SFTP (Apache MINA SSHD)
                 │   ├── EmbeddedFtpServer.java     # Máy chủ FTP (Apache FtpServer)
                 │   └── ServiceManager.java  # Điều phối khởi chạy, hot-reload & liên kết SmartMultiplexer

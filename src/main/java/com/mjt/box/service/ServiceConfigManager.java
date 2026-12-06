@@ -20,13 +20,14 @@ import java.util.Properties;
 import java.util.Set;
 
 /**
- * Quản lý cấu hình dịch vụ tích hợp (SSH / SFTP / FTP) tại config/server.conf.
- * Tự động di chuyển nếu phát hiện cấu hình cũ tại config/service/.
+ * Quản lý cấu hình dịch vụ tích hợp (SSH / SFTP / FTP) tại config/service.conf.
+ * Tự động di chuyển nếu phát hiện cấu hình cũ tại config/server.conf hoặc config/service/.
  */
 public class ServiceConfigManager {
 
     public static final String CONFIG_DIR = "config";
-    public static final String SERVER_CONFIG_FILE = "config/server.conf";
+    public static final String SERVICE_CONFIG_FILE = "config/service.conf";
+    public static final String SERVER_CONFIG_FILE = SERVICE_CONFIG_FILE;
     private static final String LEGACY_SERVICE_DIR = "config/service";
 
     private static final String PASSWORD_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -34,32 +35,31 @@ public class ServiceConfigManager {
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     /**
-     * Đảm bảo thư mục config/ và tệp config/server.conf tồn tại.
+     * Đảm bảo thư mục config/ và tệp config/service.conf tồn tại.
      */
     public static void ensureConfigLayout() {
         File configDir = MjtPaths.resolve(CONFIG_DIR);
         if (!configDir.exists()) {
             configDir.mkdirs();
         }
-        File serverFile = resolveServerConfigFile();
-        if (!serverFile.exists()) {
-            if (!tryMigrateLegacyServiceDir(serverFile)) {
-                createDefaultServerConfig(serverFile);
+        File serviceFile = resolveServiceConfigFile();
+        if (!serviceFile.exists()) {
+            if (!tryMigrateLegacyServerConfig(serviceFile)
+                    && !tryMigrateLegacyServiceDir(serviceFile)) {
+                createDefaultServiceConfig(serviceFile);
             }
         }
     }
 
     public static File getCanonicalServerConfigFile() {
-        return MjtPaths.resolve(SERVER_CONFIG_FILE);
+        return MjtPaths.resolve(SERVICE_CONFIG_FILE);
     }
 
-    public static File resolveServerConfigFile() {
+    public static File resolveServiceConfigFile() {
         for (String candidate : new String[]{
-                SERVER_CONFIG_FILE,
-                "config/server.config",
-                "config/service.conf",
-                "config/server",
-                "config/server.properties"
+                SERVICE_CONFIG_FILE,
+                "config/service.config",
+                "config/service.properties"
         }) {
             File f = MjtPaths.resolve(candidate);
             if (f.isFile()) {
@@ -67,6 +67,10 @@ public class ServiceConfigManager {
             }
         }
         return getCanonicalServerConfigFile();
+    }
+
+    public static File resolveServerConfigFile() {
+        return resolveServiceConfigFile();
     }
 
     public static Map<ServiceType, ServiceConfig> loadAll() {
@@ -168,14 +172,21 @@ public class ServiceConfigManager {
         boolean smartPlexRoute = getBoolean(props, globalRoute,
                 p + "-smart-multiplexer-route", p + "-smartplex-route", p + "-mjt-box-route", p + "-multiplex-route");
 
-        String sharedUser = getString(props, "", "username", "user");
-        String sharedPass = getString(props, "", "password", "pass");
-        String defaultUser = defaultUsernameFor(type);
-
-        String username = getString(props, sharedUser.isEmpty() ? defaultUser : sharedUser,
-                p + "-username", p + "-user");
-        String password = getString(props, sharedPass,
-                p + "-password", p + "-pass");
+        String unifiedUser = getString(props, "",
+                "username", "user",
+                "ssh-username", "ssh-user",
+                "sftp-username", "sftp-user",
+                "ftp-username", "ftp-user");
+        if (unifiedUser.isEmpty()) {
+            unifiedUser = "mjt";
+        }
+        String unifiedPass = getString(props, "",
+                "password", "pass",
+                "ssh-password", "ssh-pass",
+                "sftp-password", "sftp-pass",
+                "ftp-password", "ftp-pass");
+        String username = unifiedUser;
+        String password = unifiedPass;
 
         String globalIp = getString(props, "127.0.0.1", "ip", "bind-ip", "host");
         String ip = getString(props, globalIp,
@@ -189,7 +200,7 @@ public class ServiceConfigManager {
 
         String portRaw = getString(props, "auto",
                 p + "-port", p + "-listen-port");
-        int explicitPort = parsePort(portRaw, SERVER_CONFIG_FILE);
+        int explicitPort = parsePort(portRaw, SERVICE_CONFIG_FILE);
 
         int maxSessions = getNonNegativeInt(props, 0,
                 p + "-max-sessions", "max-sessions");
@@ -216,7 +227,101 @@ public class ServiceConfigManager {
                 displayHost, promptSymbol);
     }
 
-    private static boolean tryMigrateLegacyServiceDir(File targetServerFile) {
+    private static boolean tryMigrateLegacyServerConfig(File targetServiceFile) {
+        File legacyFile = null;
+        for (String candidate : new String[]{
+                "config/server.conf",
+                "config/server.config",
+                "config/server",
+                "config/server.properties"
+        }) {
+            File f = MjtPaths.resolve(candidate);
+            if (f.isFile()) {
+                legacyFile = f;
+                break;
+            }
+        }
+        if (legacyFile == null) {
+            return false;
+        }
+
+        Properties p = loadProperties(legacyFile);
+        boolean sshEnable = getBoolean(p, true, "ssh-enable", "ssh-enabled");
+        boolean sftpEnable = getBoolean(p, true, "sftp-enable", "sftp-enabled");
+        boolean ftpEnable = getBoolean(p, true, "ftp-enable", "ftp-enabled");
+
+        boolean sharedRoute = getBoolean(p, true,
+                "smart-multiplexer-route", "smartplex-route", "mjt-box-route", "multiplex-route");
+        String sharedIp = getString(p, "127.0.0.1", "ip", "bind-ip", "host");
+        String sharedHostname = getString(p, "", "hostname", "host-name", "display-host", "server-name", "domain");
+        int maxSessions = getNonNegativeInt(p, 0, "max-sessions");
+
+        String unifiedUser = getString(p, "",
+                "username", "user",
+                "ssh-username", "ssh-user",
+                "sftp-username", "sftp-user",
+                "ftp-username", "ftp-user");
+        if (unifiedUser.isEmpty()) {
+            unifiedUser = "mjt";
+        }
+        String unifiedPass = nonEmptyOrGenerate(getString(p, "",
+                "password", "pass",
+                "ssh-password", "ssh-pass",
+                "sftp-password", "sftp-pass",
+                "ftp-password", "ftp-pass"));
+
+        String content = buildServiceConfigContent(
+                sshEnable, sftpEnable, ftpEnable,
+                unifiedUser, unifiedPass,
+                sharedRoute, sharedIp, sharedHostname, maxSessions,
+                getString(p, "auto", "ssh-port", "ssh-listen-port"),
+                getString(p, "auto", "ssh-shell-mode", "shell-mode"),
+                rawProperty(p, "ssh-smart-multiplexer-route", "ssh-smartplex-route", "ssh-mjt-box-route", "ssh-multiplex-route"),
+                rawProperty(p, "ssh-ip", "ssh-bind-ip", "ssh-host"),
+                rawProperty(p, "ssh-hostname", "ssh-host-name", "ssh-display-host", "ssh-domain"),
+                getString(p, "", "ssh-authorized-keys-file", "ssh-authorized-keys", "authorized-keys-file"),
+                getString(p, "auto", "sftp-port", "sftp-listen-port"),
+                getString(p, "auto", "sftp-root-dir", "sftp-home-dir", "root-dir"),
+                getBoolean(p, false, "sftp-read-only", "sftp-readonly"),
+                rawProperty(p, "sftp-smart-multiplexer-route", "sftp-smartplex-route", "sftp-mjt-box-route", "sftp-multiplex-route"),
+                rawProperty(p, "sftp-ip", "sftp-bind-ip", "sftp-host"),
+                getString(p, "", "sftp-authorized-keys-file", "sftp-authorized-keys"),
+                getString(p, "auto", "ftp-port", "ftp-listen-port"),
+                getString(p, "auto", "ftp-root-dir", "ftp-home-dir", "root-dir"),
+                getBoolean(p, false, "ftp-read-only", "ftp-readonly"),
+                getString(p, "auto", "ftp-passive-ports", "passive-ports"),
+                getString(p, "", "ftp-passive-external-address", "ftp-passive-external-ip", "passive-external-address"),
+                getBoolean(p, false, "ftp-allow-anonymous", "allow-anonymous"),
+                rawProperty(p, "ftp-smart-multiplexer-route", "ftp-smartplex-route", "ftp-mjt-box-route", "ftp-multiplex-route"),
+                rawProperty(p, "ftp-ip", "ftp-bind-ip", "ftp-host")
+        );
+
+        try {
+            Files.writeString(targetServiceFile.toPath(), content, StandardCharsets.UTF_8);
+            File backup = new File(legacyFile.getParentFile(), legacyFile.getName() + ".bak");
+            if (!backup.exists()) {
+                legacyFile.renameTo(backup);
+            }
+            OutputLogger.success("Đã chuyển và thống nhất cấu hình từ " + legacyFile.getPath()
+                    + " sang " + targetServiceFile.getPath() + " (username=" + unifiedUser + ").");
+            return true;
+        } catch (IOException e) {
+            OutputLogger.warning("Không thể di chuyển " + legacyFile.getPath() + ": " + e.getMessage());
+            return false;
+        }
+    }
+
+    private static String rawProperty(Properties p, String... keys) {
+        for (String key : keys) {
+            String val = p.getProperty(key);
+            if (val != null && !val.trim().isEmpty()) {
+                return val.trim();
+            }
+        }
+        return "";
+    }
+
+    private static boolean tryMigrateLegacyServiceDir(File targetServiceFile) {
         File legacyDir = MjtPaths.resolve(LEGACY_SERVICE_DIR);
         if (!legacyDir.isDirectory()) {
             return false;
@@ -250,26 +355,32 @@ public class ServiceConfigManager {
         String ftpIp = getString(ftpP, "127.0.0.1", "ip", "bind-ip", "host");
         String sharedIp = sshIp;
 
-        String content = buildServerConfigContent(
+        String unifiedUser = getString(sshP, "", "username", "user");
+        if (unifiedUser.isEmpty()) unifiedUser = getString(sftpP, "", "username", "user");
+        if (unifiedUser.isEmpty()) unifiedUser = getString(ftpP, "", "username", "user");
+        if (unifiedUser.isEmpty()) unifiedUser = "mjt";
+
+        String unifiedPass = getString(sshP, "", "password", "pass");
+        if (unifiedPass.isEmpty()) unifiedPass = getString(sftpP, "", "password", "pass");
+        if (unifiedPass.isEmpty()) unifiedPass = getString(ftpP, "", "password", "pass");
+        unifiedPass = nonEmptyOrGenerate(unifiedPass);
+
+        String content = buildServiceConfigContent(
                 sshEnable, sftpEnable, ftpEnable,
-                sharedRoute, sharedIp, 0,
-                getString(sshP, "mjt", "username", "user"),
-                nonEmptyOrGenerate(getString(sshP, "", "password", "pass")),
+                unifiedUser, unifiedPass,
+                sharedRoute, sharedIp, "", 0,
                 getString(sshP, "auto", "port", "listen-port"),
                 getString(sshP, "auto", "shell-mode"),
                 sshRouteOverride,
                 sshIp.equals(sharedIp) ? "" : sshIp,
+                "",
                 getString(sshP, "", "authorized-keys-file", "authorized-keys"),
-                getString(sftpP, "sftp", "username", "user"),
-                nonEmptyOrGenerate(getString(sftpP, "", "password", "pass")),
                 getString(sftpP, "auto", "port", "listen-port"),
                 getString(sftpP, "auto", "root-dir", "home-dir"),
                 getBoolean(sftpP, false, "read-only", "readonly"),
                 sftpRouteOverride,
                 sftpIp.equals(sharedIp) ? "" : sftpIp,
                 getString(sftpP, "", "authorized-keys-file", "authorized-keys"),
-                getString(ftpP, "ftp", "username", "user"),
-                nonEmptyOrGenerate(getString(ftpP, "", "password", "pass")),
                 getString(ftpP, "auto", "port", "listen-port"),
                 getString(ftpP, "auto", "root-dir", "home-dir"),
                 getBoolean(ftpP, false, "read-only", "readonly"),
@@ -281,7 +392,7 @@ public class ServiceConfigManager {
         );
 
         try {
-            Files.writeString(targetServerFile.toPath(), content, StandardCharsets.UTF_8);
+            Files.writeString(targetServiceFile.toPath(), content, StandardCharsets.UTF_8);
             File oldKey = new File(legacyDir, ".keys/ssh_host_key.ser");
             File newKey = MjtPaths.resolve("config/.keys/ssh_host_key.ser");
             if (oldKey.isFile() && !newKey.exists()) {
@@ -294,10 +405,10 @@ public class ServiceConfigManager {
             if (!backupDir.exists()) {
                 legacyDir.renameTo(backupDir);
             }
-            OutputLogger.success("Đã gộp cấu hình cũ config/service/ sang " + targetServerFile.getPath());
+            OutputLogger.success("Đã gộp cấu hình cũ config/service/ sang " + targetServiceFile.getPath());
             return true;
         } catch (IOException e) {
-            OutputLogger.warning("Không thể di chuyển cấu hình cũ sang " + targetServerFile.getPath() + ": " + e.getMessage());
+            OutputLogger.warning("Không thể di chuyển cấu hình cũ sang " + targetServiceFile.getPath() + ": " + e.getMessage());
             return false;
         }
     }
@@ -312,13 +423,14 @@ public class ServiceConfigManager {
         return null;
     }
 
-    private static void createDefaultServerConfig(File file) {
-        String content = buildServerConfigContent(
+    private static void createDefaultServiceConfig(File file) {
+        String content = buildServiceConfigContent(
                 true, true, true,
-                true, "127.0.0.1", 0,
-                "mjt", generateSecurePassword(), "auto", "auto", "", "", "",
-                "sftp", generateSecurePassword(), "auto", "auto", false, "", "", "",
-                "ftp", generateSecurePassword(), "auto", "auto", false, "auto", "", false, "", ""
+                "mjt", generateSecurePassword(),
+                true, "127.0.0.1", "", 0,
+                "auto", "auto", "", "", "", "",
+                "auto", "auto", false, "", "", "",
+                "auto", "auto", false, "auto", "", false, "", ""
         );
         try {
             if (file.getParentFile() != null && !file.getParentFile().exists()) {
@@ -326,30 +438,37 @@ public class ServiceConfigManager {
             }
             Files.writeString(file.toPath(), content, StandardCharsets.UTF_8);
             OutputLogger.success("Đã tạo tệp cấu hình dịch vụ: " + file.getPath()
-                    + " (SSH=mjt, SFTP=sftp, FTP=ftp — xem mật khẩu trong tệp)");
+                    + " (username=mjt dùng chung cho SSH/SFTP/FTP — xem mật khẩu trong tệp)");
         } catch (IOException e) {
             OutputLogger.error("Không thể ghi tệp " + file.getPath() + ": " + e.getMessage());
         }
     }
 
-    private static String buildServerConfigContent(
+    private static String buildServiceConfigContent(
             boolean sshEnable, boolean sftpEnable, boolean ftpEnable,
-            boolean smartPlexRoute, String ip, int maxSessions,
-            String sshUser, String sshPass, String sshPort, String sshShellMode,
-            String sshRouteOverride, String sshIpOverride, String sshAuthKeys,
-            String sftpUser, String sftpPass, String sftpPort, String sftpRootDir,
+            String unifiedUsername, String unifiedPassword,
+            boolean smartPlexRoute, String ip, String hostname, int maxSessions,
+            String sshPort, String sshShellMode,
+            String sshRouteOverride, String sshIpOverride, String sshHostnameOverride, String sshAuthKeys,
+            String sftpPort, String sftpRootDir,
             boolean sftpReadOnly, String sftpRouteOverride, String sftpIpOverride, String sftpAuthKeys,
-            String ftpUser, String ftpPass, String ftpPort, String ftpRootDir,
+            String ftpPort, String ftpRootDir,
             boolean ftpReadOnly, String ftpPassivePorts, String ftpPassiveExternalIp,
             boolean ftpAllowAnon, String ftpRouteOverride, String ftpIpOverride) {
 
         return "# ==========================================\n"
-                + "# MJT BOX - BUILT-IN SERVER CONFIGURATION\n"
+                + "# MJT BOX - SERVICE CONFIGURATION\n"
                 + "# ==========================================\n\n"
                 + "# 3 dòng bật/tắt dịch vụ chính (true/false)\n"
                 + "ssh-enable=" + sshEnable + "\n"
                 + "sftp-enable=" + sftpEnable + "\n"
                 + "ftp-enable=" + ftpEnable + "\n\n"
+                + "# ==========================================\n"
+                + "# TÀI KHOẢN THỐNG NHẤT (SSH / SFTP / FTP)\n"
+                + "# ==========================================\n"
+                + "# Khai báo 1 lần duy nhất username và password dùng chung cho cả SSH, SFTP và FTP\n"
+                + "username=" + unifiedUsername + "\n"
+                + "password=" + unifiedPassword + "\n\n"
                 + "# ==========================================\n"
                 + "# CẤU HÌNH MẠNG & SMARTPLEX CHUNG\n"
                 + "# ==========================================\n"
@@ -360,14 +479,12 @@ public class ServiceConfigManager {
                 + "# Địa chỉ bind nội bộ mặc định (luôn là 127.0.0.1; chỉ đổi nếu muốn mở trực tiếp ra ngoài)\n"
                 + "ip=" + ip + "\n\n"
                 + "# Địa chỉ chữ / tên máy chủ hiển thị trên dấu nhắc SSH (để trống = dùng địa chỉ số ip ở trên)\n"
-                + "hostname=\n\n"
+                + "hostname=" + hostname + "\n\n"
                 + "# Số phiên đăng nhập đồng thời tối đa (0 = không giới hạn nhiều session)\n"
                 + "max-sessions=" + maxSessions + "\n\n"
                 + "# ------------------------------------------\n"
-                + "# 1. TÀI KHOẢN & TÙY CHỌN SSH\n"
+                + "# 1. TÙY CHỌN SSH\n"
                 + "# ------------------------------------------\n"
-                + "ssh-username=" + sshUser + "\n"
-                + "ssh-password=" + sshPass + "\n"
                 + "# Cổng SSH (auto = ưu tiên 22, tự chuyển 2222 nếu thiếu quyền <1024 hoặc cổng bận; hoặc nhập số cổng)\n"
                 + "ssh-port=" + sshPort + "\n"
                 + "# Chế độ Shell (auto = Linux PRoot nếu đã cài, proot = bắt buộc PRoot, host = shell máy chủ)\n"
@@ -375,14 +492,12 @@ public class ServiceConfigManager {
                 + "# Ghi đè riêng cho SSH nếu cần (để trống = dùng cấu hình chung ở trên)\n"
                 + "ssh-smart-multiplexer-route=" + sshRouteOverride + "\n"
                 + "ssh-ip=" + sshIpOverride + "\n"
-                + "ssh-hostname=\n"
+                + "ssh-hostname=" + sshHostnameOverride + "\n"
                 + "ssh-authorized-keys-file=" + sshAuthKeys + "\n\n"
                 + "# ------------------------------------------\n"
-                + "# 2. TÀI KHOẢN & TÙY CHỌN SFTP\n"
+                + "# 2. TÙY CHỌN SFTP (Khuyên dùng với FileZilla: sftp://)\n"
                 + "# ------------------------------------------\n"
-                + "sftp-username=" + sftpUser + "\n"
-                + "sftp-password=" + sftpPass + "\n"
-                + "# Cổng SFTP (auto = dùng chung cổng SSH nếu cùng ip & SmartPlex, hoặc 22/2222 nếu chạy riêng)\n"
+                + "# Cổng SFTP (auto = dùng chung cổng SSH nếu cùng ip & SmartPlex, chỉ cần mở 1 cổng duy nhất)\n"
                 + "sftp-port=" + sftpPort + "\n"
                 + "# Thư mục gốc SFTP (auto = workspace MJT Box, rootfs = thư mục PRoot Linux, hoặc đường dẫn cụ thể)\n"
                 + "sftp-root-dir=" + sftpRootDir + "\n"
@@ -391,15 +506,14 @@ public class ServiceConfigManager {
                 + "sftp-ip=" + sftpIpOverride + "\n"
                 + "sftp-authorized-keys-file=" + sftpAuthKeys + "\n\n"
                 + "# ------------------------------------------\n"
-                + "# 3. TÀI KHOẢN & TÙY CHỌN FTP\n"
+                + "# 3. TÙY CHỌN FTP\n"
                 + "# ------------------------------------------\n"
-                + "ftp-username=" + ftpUser + "\n"
-                + "ftp-password=" + ftpPass + "\n"
                 + "# Cổng FTP (auto = ưu tiên 21, tự chuyển 2121 nếu thiếu quyền <1024 hoặc cổng bận)\n"
                 + "ftp-port=" + ftpPort + "\n"
                 + "ftp-root-dir=" + ftpRootDir + "\n"
                 + "ftp-read-only=" + ftpReadOnly + "\n"
-                + "# Dải cổng dữ liệu Passive Mode (auto = 21200-21250; lưu ý môi trường 1 cổng cần mở thêm dải này hoặc dùng SFTP)\n"
+                + "# Lưu ý Passive Mode: FTP cần mở dải cổng dữ liệu bên dưới trên firewall/VPS.\n"
+                + "# Nếu server chỉ mở 1 cổng duy nhất (Pterodactyl/Container), hãy kết nối FileZilla bằng giao thức SFTP!\n"
                 + "ftp-passive-ports=" + ftpPassivePorts + "\n"
                 + "ftp-passive-external-address=" + ftpPassiveExternalIp + "\n"
                 + "ftp-allow-anonymous=" + ftpAllowAnon + "\n"

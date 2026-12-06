@@ -26,9 +26,6 @@ import com.mjt.box.ui.OutputLogger;
 
 public class ServerMain {
 
-    // Tệp lưu trữ trạng thái vòng đời (State Marker)
-    private static final String PROFILE_FILE = ".mjt-profile";
-
     public static void main(String[] args) {
         MjtPaths.init(new File("."));
 
@@ -144,13 +141,12 @@ public class ServerMain {
     }
 
     /**
-     * Đảm bảo PRoot + Rootfs đã được cài đặt và đồng bộ hóa với .mjt-profile trong
-     * MjtPaths.
+     * Đảm bảo PRoot + Rootfs đã được cài đặt và đồng bộ hóa với .mjt/profile trong MjtPaths.
      * Dùng chung cho cả chế độ Standalone và chế độ Plugin (Paper).
      */
     public static String[] ensureEnvironmentProvisioned(boolean allowInteractiveMenu, String fallbackDistroId)
             throws Exception {
-        File profile = MjtPaths.resolve(PROFILE_FILE);
+        File profile = MjtPaths.resolveProfileFile();
         String targetRootfs = null;
         String targetShell = null;
 
@@ -159,8 +155,15 @@ public class ServerMain {
         if (profile.exists()) {
             String profileData = Files.readString(profile.toPath()).trim();
             String[] parts = profileData.split("\\|");
-            targetRootfs = parts[0];
+            String rawRootfs = parts[0].trim();
+            targetRootfs = MjtPaths.normalizeAndMigrateRootfsPath(rawRootfs);
             targetShell = parts.length > 1 ? parts[1] : "/bin/sh";
+            if (!targetRootfs.equals(rawRootfs)) {
+                try {
+                    Files.writeString(profile.toPath(), targetRootfs + "|" + targetShell);
+                } catch (IOException ignored) {
+                }
+            }
 
             File rootfsDir = MjtPaths.resolve(targetRootfs);
             DistroProvisioner.ensureCompatibleProotIfPresent();
@@ -200,6 +203,10 @@ public class ServerMain {
             targetRootfs = provisionResult[0];
             targetShell = provisionResult[1];
 
+            File parent = profile.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
             Files.writeString(profile.toPath(), targetRootfs + "|" + targetShell);
             OutputLogger.success("Đã lưu cấu hình vòng đời mới vào " + profile.getPath());
         }

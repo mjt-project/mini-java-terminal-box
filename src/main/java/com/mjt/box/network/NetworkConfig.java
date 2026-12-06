@@ -140,7 +140,7 @@ public class NetworkConfig {
                 legacyFile.renameTo(backup);
             }
             OutputLogger.success("Đã di chuyển cấu hình mạng sang " + targetFile.getPath()
-                    + (hadService ? " (đã bỏ mục 'service' vì chuyển sang config/server.conf)" : ""));
+                    + (hadService ? " (đã bỏ mục 'service' vì chuyển sang config/service.conf)" : ""));
         } catch (Exception e) {
             OutputLogger.warning("Không thể di chuyển " + legacyFile.getPath() + ": " + e.getMessage()
                     + ". Đang khởi tạo " + CONFIG_FILE + " mặc định.");
@@ -195,10 +195,10 @@ public class NetworkConfig {
                     "legacy-other", config.tcpOtherServices);
         }
 
-        // ===== 2. Mục 'service' đã được tách sang config/server.conf =====
+        // ===== 2. Mục 'service' đã được tách sang config/service.conf =====
         if (root.containsKey("service")) {
             OutputLogger.info("Lưu ý: Mục 'service' trong " + CONFIG_FILE
-                    + " đã chuyển sang config/server.conf.");
+                    + " đã chuyển sang config/service.conf.");
         }
 
         // ===== 3. AI Assistant =====

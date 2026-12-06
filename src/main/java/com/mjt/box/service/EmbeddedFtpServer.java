@@ -142,12 +142,17 @@ public class EmbeddedFtpServer {
                 ? DEFAULT_PASSIVE_PORTS
                 : config.getPassivePorts();
         dataCfg.setPassivePorts(passivePorts);
-        if (!config.getPassiveExternalAddress().isEmpty()) {
-            dataCfg.setPassiveExternalAddress(config.getPassiveExternalAddress());
+        String extAddr = resolveResolvableExternalAddress(config);
+        if (extAddr != null && !extAddr.isEmpty()) {
+            dataCfg.setPassiveExternalAddress(extAddr);
             dataCfg.setPassiveAddress("0.0.0.0");
             dataCfg.setPassiveIpCheck(false);
-        } else if (!"0.0.0.0".equals(bindIp)) {
+        } else if (config.isSmartPlexRoute() || "0.0.0.0".equals(bindIp)) {
+            dataCfg.setPassiveAddress("0.0.0.0");
+            dataCfg.setPassiveIpCheck(false);
+        } else {
             dataCfg.setPassiveAddress(bindIp);
+            dataCfg.setPassiveIpCheck(false);
         }
         listenerFactory.setDataConnectionConfiguration(dataCfg.createDataConnectionConfiguration());
 
@@ -172,6 +177,26 @@ public class EmbeddedFtpServer {
         }));
 
         return serverFactory.createServer();
+    }
+
+    private static String resolveResolvableExternalAddress(ServiceConfig cfg) {
+        String candidate = cfg.getPassiveExternalAddress();
+        if (candidate == null || candidate.trim().isEmpty()) {
+            candidate = cfg.getDisplayHost();
+        }
+        if (candidate == null || candidate.trim().isEmpty()) {
+            return null;
+        }
+        String trimmed = candidate.trim();
+        if ("localhost".equalsIgnoreCase(trimmed) || "127.0.0.1".equals(trimmed)
+                || "0.0.0.0".equals(trimmed) || "auto".equalsIgnoreCase(trimmed)) {
+            return null;
+        }
+        try {
+            return InetAddress.getByName(trimmed).getHostAddress();
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private static int findFreeEphemeralPort(String bindIp) throws IOException {
@@ -199,7 +224,7 @@ public class EmbeddedFtpServer {
     }
 
     /**
-     * Trình quản lý người dùng FTP trong bộ nhớ, đọc trực tiếp từ config/service/ftp-config.conf.
+     * Trình quản lý người dùng FTP trong bộ nhớ, đọc trực tiếp từ config/service.conf.
      */
     private static class MjtFtpUserManager implements UserManager {
 
@@ -257,12 +282,12 @@ public class EmbeddedFtpServer {
 
         @Override
         public void delete(String username) throws FtpException {
-            throw new FtpException("MJT FTP không hỗ trợ xóa tài khoản trực tuyến; hãy sửa config/server.conf.");
+            throw new FtpException("MJT FTP không hỗ trợ xóa tài khoản trực tuyến; hãy sửa config/service.conf.");
         }
 
         @Override
         public void save(User user) throws FtpException {
-            throw new FtpException("MJT FTP không hỗ trợ ghi tài khoản trực tuyến; hãy sửa config/server.conf.");
+            throw new FtpException("MJT FTP không hỗ trợ ghi tài khoản trực tuyến; hãy sửa config/service.conf.");
         }
 
         @Override

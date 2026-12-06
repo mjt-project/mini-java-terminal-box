@@ -33,7 +33,6 @@ import com.mjt.box.ui.OutputLogger;
 public class ProotOrchestrator {
 
     private static final int MAX_LOG_LINES = 100;
-    private static final String PROFILE_FILE = ".mjt-profile";
     private static volatile String cachedLaunchKey;
     private static volatile LaunchConfig cachedLaunchConfig;
     private static volatile String cachedProotExeKey;
@@ -589,7 +588,7 @@ public class ProotOrchestrator {
         if (!profile.isLinuxKernel()) {
             return null;
         }
-        File profileMarker = MjtPaths.resolve(PROFILE_FILE);
+        File profileMarker = MjtPaths.resolveProfileFile();
         if (!profileMarker.isFile()) {
             return null;
         }
@@ -599,8 +598,15 @@ public class ProotOrchestrator {
                 return null;
             }
             String[] parts = raw.split("\\|");
-            String rootfsName = parts[0].trim();
+            String rawRootfs = parts[0].trim();
+            String rootfsName = MjtPaths.normalizeAndMigrateRootfsPath(rawRootfs);
             String shellPath = parts.length > 1 && !parts[1].trim().isEmpty() ? parts[1].trim() : "/bin/sh";
+            if (!rootfsName.equals(rawRootfs)) {
+                try {
+                    Files.writeString(profileMarker.toPath(), rootfsName + "|" + shellPath);
+                } catch (IOException ignored) {
+                }
+            }
             File rootfsDir = MjtPaths.resolve(rootfsName);
             File prootExe = DistroProvisioner.resolveProotExecutable(false);
             if (prootExe != null && prootExe.isFile() && prootExe.length() > 0
@@ -1518,6 +1524,7 @@ public class ProotOrchestrator {
             }
             File restartBin = new File(binDir, "mjt-restart");
             String script = "#!/bin/sh\n"
+                    + "mkdir -p /workspace/" + MjtPaths.MJT_DIR + "\n"
                     + "touch /workspace/" + StartupScriptManager.RESTART_MARKER_FILE + "\n"
                     + "if [ \"$MJT_MODE\" = \"plugin\" ]; then\n"
                     + "    echo \"[MJT-RESTART-PENDING] Da ghi nhan yeu cau khoi dong lai. Dung /mjt confirm (Co) hoac /mjt cancel (Khong).\"\n"

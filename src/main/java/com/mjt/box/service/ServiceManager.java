@@ -17,10 +17,10 @@ import java.util.Set;
 
 /**
  * Bộ điều phối vòng đời cho các dịch vụ tích hợp (SSH, SFTP, FTP).
- * - Đọc cấu hình từ config/server.conf
+ * - Đọc cấu hình từ config/service.conf
  * - Tự động khởi chạy các dịch vụ có *-enable=true khi MJT Box khởi động
  * - Xuất danh sách ServiceEndpoint cho SmartMultiplexer khi smart-multiplexer-route=true
- * - Hỗ trợ Hot-Reload khi config/server.conf thay đổi
+ * - Hỗ trợ Hot-Reload khi config/service.conf thay đổi
  */
 public class ServiceManager {
 
@@ -51,7 +51,7 @@ public class ServiceManager {
                 || (sftp != null && sftp.isEnabled())
                 || (ftp != null && ftp.isEnabled());
         if (!anyEnabled) {
-            OutputLogger.info("Dịch vụ tích hợp (SSH/SFTP/FTP): tất cả đang tắt trong config/server.conf.");
+            OutputLogger.info("Dịch vụ tích hợp (SSH/SFTP/FTP): tất cả đang tắt trong config/service.conf.");
             this.started = true;
             return;
         }
@@ -114,6 +114,11 @@ public class ServiceManager {
                 this.ftpServer = ftpSrv;
                 usedPorts.add(ftpSrv.getActualBoundPort());
                 logServiceStarted(ftp, ftpSrv.getActualBoundIp(), ftpSrv.getActualBoundPort(), "FTP");
+                if (ftp.isSmartPlexRoute()) {
+                    OutputLogger.info("[FTP] Lưu ý FileZilla: FTP Passive cần mở thêm dải cổng "
+                            + ("auto".equalsIgnoreCase(ftp.getPassivePorts()) ? "21200-21250" : ftp.getPassivePorts())
+                            + " trên tường lửa/VPS; nếu server chỉ có 1 cổng duy nhất, hãy dùng SFTP (sftp://) trên FileZilla với cùng cổng SmartPlex.");
+                }
             } catch (IOException e) {
                 OutputLogger.error("Không thể khởi động FTP: " + e.getMessage());
             }
@@ -144,7 +149,7 @@ public class ServiceManager {
             this.lastConfigFingerprint = currentFp;
             return false;
         }
-        OutputLogger.info("Hot-Reload: Phát hiện thay đổi trong config/server.conf, đang khởi động lại các dịch vụ...");
+        OutputLogger.info("Hot-Reload: Phát hiện thay đổi trong config/service.conf, đang khởi động lại các dịch vụ...");
         start();
         return true;
     }

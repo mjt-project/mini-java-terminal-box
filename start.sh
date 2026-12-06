@@ -26,6 +26,14 @@ is_termux() {
 }
 
 find_java() {
+    if [ -x "$SCRIPT_DIR/.mjt-box/jre/bin/java" ]; then
+        echo "$SCRIPT_DIR/.mjt-box/jre/bin/java"
+        return 0
+    fi
+    if [ -x "$SCRIPT_DIR/.mjt/jre/bin/java" ]; then
+        echo "$SCRIPT_DIR/.mjt/jre/bin/java"
+        return 0
+    fi
     if [ -x "$SCRIPT_DIR/.mjt-jre/bin/java" ]; then
         echo "$SCRIPT_DIR/.mjt-jre/bin/java"
         return 0
@@ -75,8 +83,9 @@ bootstrap_portable_jre() {
     fi
 
     JRE_URL="https://api.adoptium.net/v3/binary/latest/21/ga/${OS_LIBC}/${JRE_ARCH}/jre/hotspot/normal/eclipse"
-    JRE_DIR="$SCRIPT_DIR/.mjt-jre"
-    JRE_TMP="$SCRIPT_DIR/.mjt-jre-tmp.tar.gz"
+    JRE_DIR="$SCRIPT_DIR/.mjt-box/jre"
+    JRE_TMP="$SCRIPT_DIR/.mjt-box/jre-tmp.tar.gz"
+    mkdir -p "$SCRIPT_DIR/.mjt-box"
 
     echo "[*] Hệ thống chưa có sẵn Java. Đang tải Temurin JRE 21 (${OS_LIBC}/${JRE_ARCH})..."
     if command -v curl >/dev/null 2>&1; then

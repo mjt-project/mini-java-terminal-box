@@ -9,7 +9,7 @@
 ## Tính năng nổi bật
 
 - **Dual-Mode Runtime (`mjt-box_<version>.jar`)**:
-  - **Standalone**: Chạy trực tiếp bằng `java -jar mjt-box_0.1.0.jar nogui` hoặc `./start.sh` trên Linux (tự tải Portable Temurin JRE 21 vào `.mjt-jre/` nếu máy chưa có `java`).
+  - **Standalone**: Chạy trực tiếp bằng `java -jar mjt-box_0.1.0.jar nogui` hoặc `./start.sh` trên Linux (tự tải Portable Temurin JRE 21 vào `.mjt-box/jre/` nếu máy chưa có `java`).
   - **Minecraft Plugin (`MJTBox`)**: Hỗ trợ dòng **Bukkit / CraftBukkit / SpigotMC / Paper / Purpur** (không hỗ trợ Folia). Thả `mjt-box_0.1.0.jar` vào `plugins/` — dùng trực tiếp JVM của server, không cần cài thêm thư viện Java ngoài, tự né `server-port`.
 - **Rootless Linux Provisioning**:
   - Tự tải PRoot tĩnh và hệ điều hành (`ubuntu-22.04`, `alpine-3.24`, `debian-bullseye`), giải nén nguyên tử (`.part` / `.tmp`), tự chữa lành thư mục hỏng và tự dự phòng `.tar.xz` qua `busybox unxz` / `python3 lzma` / static BusyBox khi host thiếu `xz`.
@@ -18,10 +18,10 @@
   - Lệnh `mjt-restart` (Standalone/Container) và `/mjt restart` → `/mjt confirm` | `/mjt cancel` (Paper) luôn yêu cầu xác nhận Có/Không trước khi khởi động lại PRoot.
 - **Built-in SSH / SFTP / FTP Server (Chạy tự động, không cần cài thủ công trong Linux)**:
   - Nhúng sẵn **Apache MINA SSHD** (SSH + SFTP) và **Apache FtpServer** (FTP) ngay trong `mjt-box_<version>.jar`.
-  - Tự động khởi tạo thư mục `config/` gồm `config/network.json` và `config/server.conf` (`ssh-enable=true`, `sftp-enable=true`, `ftp-enable=true`).
-  - Hỗ trợ `smart-multiplexer-route=true/false` để bật/tắt điều phối qua **Smart Multiplexer (SmartPlex)**, `max-sessions=0` (cho phép nhiều phiên đăng nhập đồng thời), tài khoản/mật khẩu tự sinh an toàn, `ip=127.0.0.1` và `port=auto` (ưu tiên cổng chuẩn `22`/`21`, tự động fallback khi thiếu quyền `< 1024` hoặc bận cổng).
+  - Tự động khởi tạo thư mục `config/` gồm `config/network.json` và `config/service.conf` (`ssh-enable=true`, `sftp-enable=true`, `ftp-enable=true`), đồng thời lưu lõi `proot` tại `.mjt-box/proot/bin/proot`, rootfs tại `.mjt-box/roots/` và các tệp trạng thái vào `.mjt-box/`.
+  - Hỗ trợ `smart-multiplexer-route=true/false` để bật/tắt điều phối qua **Smart Multiplexer (SmartPlex)**, `max-sessions=0` (cho phép nhiều phiên đăng nhập đồng thời), tài khoản thống nhất `username`/`password` dùng chung SSH/SFTP/FTP, `ip=127.0.0.1` và `port=auto`.
 - **Smart Port Multiplexer v4 & Mini AI**:
-  - Một cổng chung cho TCP + UDP: Tầng 1 (`config/server.conf`: SSH/SFTP/FTP), Tầng 2 (`tcp.web_port`: path/group/auto), Tầng 3 (`Other` với Round-Robin + Mini AI Offline Q-Score), kèm hỗ trợ Minecraft Java & Bedrock (`RakNet` / `NetherNet` SDP ICE).
+  - Một cổng chung cho TCP + UDP: Tầng 1 (`config/service.conf`: SSH/SFTP/FTP), Tầng 2 (`tcp.web_port`: path/group/auto), Tầng 3 (`Other` với Round-Robin + Mini AI Offline Q-Score), kèm hỗ trợ Minecraft Java & Bedrock (`RakNet` / `NetherNet` SDP ICE).
 
 ---
 
@@ -40,7 +40,7 @@ java -jar mjt-box_0.1.0.jar nogui
 # Hoặc trên Linux (tự tải JRE nếu chưa cài Java):
 chmod +x start.sh && ./start.sh
 ```
-Các tệp cấu hình tự sinh tại thư mục chạy: `mjt.conf`, `startup-commands.sh`, `config/network.json` và `config/server.conf`.
+Các tệp cấu hình tự sinh tại thư mục chạy: `mjt.conf`, `startup-commands.sh`, `config/network.json`, `config/service.conf` và thư mục runtime `.mjt-box/` (`.mjt-box/proot/bin/`, `.mjt-box/roots/`, `.mjt-box/profile`).
 
 ### 3. Chế độ Minecraft Plugin — Bukkit / SpigotMC / Paper / Purpur (`MJTBox`)
 1. Chép `target/mjt-box_0.1.0.jar` vào `plugins/` và khởi động server.
