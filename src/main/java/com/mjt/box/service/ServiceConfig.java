@@ -92,16 +92,14 @@ public class ServiceConfig {
     public String getPromptSymbol() { return promptSymbol; }
 
     /**
-     * Trả về tên miền / địa chỉ chữ (nếu được cấu hình trong server.conf) hoặc địa chỉ IP số để hiển thị prompt.
+     * Trả về tên máy chủ hiển thị trên dấu nhắc SSH (nếu cấu hình hostname trong service.conf),
+     * mặc định là {@code mjt-box} (không hiển thị địa chỉ IP).
      */
     public String resolvePromptHost() {
-        if (!displayHost.isEmpty()) {
+        if (!displayHost.isEmpty() && !"auto".equalsIgnoreCase(displayHost)) {
             return displayHost;
         }
-        if (!ip.isEmpty() && !"0.0.0.0".equals(ip) && !"::".equals(ip) && !"*".equals(ip)) {
-            return ip;
-        }
-        return "127.0.0.1";
+        return "mjt-box";
     }
 
     public boolean hasValidPasswordCredentials() {

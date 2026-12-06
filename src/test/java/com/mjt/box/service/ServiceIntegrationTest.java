@@ -511,18 +511,34 @@ class ServiceIntegrationTest {
     }
 
     @Test
-    void resolvesNumericIpOrConfiguredHostnameForSshPrompt() throws Exception {
+    void usesMjtBoxAsDefaultSshPromptHostAndSupportsCustomHostname() throws Exception {
         MjtPaths.init(tempDir.toFile());
         Files.createDirectories(tempDir.resolve("config"));
+        boolean win = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
 
-        // 1. Không cấu hình hostname -> dùng địa chỉ IP số (ip=127.0.0.1)
+        // 1. Không cấu hình hostname -> mặc định là 'mjt-box' (không hiển thị ip=127.0.0.1)
         Files.writeString(tempDir.resolve("config/service.conf"),
                 "ssh-enable=true\nip=127.0.0.1\nusername=admin\npassword=Pass123\n",
                 StandardCharsets.UTF_8);
-        ServiceConfig numericCfg = ServiceConfigManager.load(ServiceType.SSH);
-        assertEquals("127.0.0.1", numericCfg.resolvePromptHost());
+        ServiceConfig defaultCfg = ServiceConfigManager.load(ServiceType.SSH);
+        assertEquals("mjt-box", defaultCfg.resolvePromptHost());
 
-        // 2. Có thêm địa chỉ chữ trong config/service.config (hỗ trợ tên file cấu hình thay thế)
+        ProotOrchestrator.SshProcessSpec defaultSpec = ProotOrchestrator.createSshProcessSpec(
+                "host", null, Collections.emptyMap(), true,
+                defaultCfg.getUsername(), defaultCfg.resolvePromptHost(), "auto");
+        if (win) {
+            String winPrompt = defaultSpec.processBuilder.environment().get("PROMPT");
+            assertNotNull(winPrompt);
+            assertTrue(winPrompt.startsWith("admin@mjt-box:$P$G"),
+                    "Expected default PROMPT host 'mjt-box', got: " + winPrompt);
+        } else {
+            String ps1 = defaultSpec.processBuilder.environment().get("PS1");
+            assertNotNull(ps1);
+            assertTrue(ps1.startsWith("admin@mjt-box:"),
+                    "Expected default PS1 host 'mjt-box', got: " + ps1);
+        }
+
+        // 2. Có thêm hostname tùy chỉnh trong config/service.config -> dùng hostname đó
         Files.deleteIfExists(tempDir.resolve("config/service.conf"));
         Files.writeString(tempDir.resolve("config/service.config"),
                 "ssh-enable=true\nip=127.0.0.1\nhostname=node11.zampto.net\nusername=admin\npassword=Pass123\n",
@@ -533,7 +549,6 @@ class ServiceIntegrationTest {
         ProotOrchestrator.SshProcessSpec spec = ProotOrchestrator.createSshProcessSpec(
                 "host", null, Collections.emptyMap(), true,
                 namedCfg.getUsername(), namedCfg.resolvePromptHost(), "auto");
-        boolean win = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
         if (win) {
             String winPrompt = spec.processBuilder.environment().get("PROMPT");
             assertNotNull(winPrompt);

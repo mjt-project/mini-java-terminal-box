@@ -462,7 +462,7 @@ public class EmbeddedSshSftpServer {
         private volatile long lastOutByteTimeMs = 0L;
         private volatile long lastCtrlCTimeMs = 0L;
         private volatile String promptUser = "mjt";
-        private volatile String promptHost = "127.0.0.1";
+        private volatile String promptHost = "mjt-box";
         private volatile String promptSymbol = "$";
         private volatile Path workspaceRealPath;
         private volatile Path rootfsRealPath;
@@ -502,7 +502,7 @@ public class EmbeddedSshSftpServer {
 
             this.promptUser = ProotOrchestrator.sanitizePromptToken(session.getUsername(),
                     ProotOrchestrator.sanitizePromptToken(sshConfig.getUsername(), "mjt"));
-            this.promptHost = ProotOrchestrator.sanitizePromptToken(sshConfig.resolvePromptHost(), "127.0.0.1");
+            this.promptHost = ProotOrchestrator.sanitizePromptToken(sshConfig.resolvePromptHost(), "mjt-box");
 
             this.runnerThread = new Thread(() -> runProcess(env, isInteractiveShell, ptyRequested),
                     "MJT-SSH-" + (isInteractiveShell ? "Shell" : "Exec") + "-" + session.getUsername());

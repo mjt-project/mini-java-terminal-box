@@ -638,7 +638,7 @@ public class ProotOrchestrator {
     public static SshProcessSpec createSshProcessSpec(String shellMode, String execCommand,
                                                       Map<String, String> sshEnv,
                                                       boolean ptyRequested) throws IOException {
-        return createSshProcessSpec(shellMode, execCommand, sshEnv, ptyRequested, "mjt", "127.0.0.1", "auto");
+        return createSshProcessSpec(shellMode, execCommand, sshEnv, ptyRequested, "mjt", "mjt-box", "auto");
     }
 
     /**
@@ -662,7 +662,7 @@ public class ProotOrchestrator {
             baseDir = rawBaseDir;
         }
         String safeUser = sanitizePromptToken(promptUser, "mjt");
-        String safeHost = sanitizePromptToken(promptHost, "127.0.0.1");
+        String safeHost = sanitizePromptToken(promptHost, "mjt-box");
         String[] activeProfile = !"host".equals(mode) ? readHealthyActiveProfile() : null;
 
         if ("proot".equals(mode) && activeProfile == null) {

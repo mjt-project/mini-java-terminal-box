@@ -478,7 +478,7 @@ public class ServiceConfigManager {
                 + "smart-multiplexer-route=" + smartPlexRoute + "\n\n"
                 + "# Địa chỉ bind nội bộ mặc định (luôn là 127.0.0.1; chỉ đổi nếu muốn mở trực tiếp ra ngoài)\n"
                 + "ip=" + ip + "\n\n"
-                + "# Địa chỉ chữ / tên máy chủ hiển thị trên dấu nhắc SSH (để trống = dùng địa chỉ số ip ở trên)\n"
+                + "# Tên máy chủ hiển thị trên dấu nhắc SSH (để trống hoặc auto = mặc định 'mjt-box')\n"
                 + "hostname=" + hostname + "\n\n"
                 + "# Số phiên đăng nhập đồng thời tối đa (0 = không giới hạn nhiều session)\n"
                 + "max-sessions=" + maxSessions + "\n\n"
