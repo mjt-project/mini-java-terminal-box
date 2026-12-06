@@ -450,7 +450,8 @@ public class MjtPaperPlugin extends JavaPlugin {
         }
         startVirtualNetwork();
         sender.sendMessage("[MJT] Đã nạp lại mjt.conf, " + StartupScriptManager.STARTUP_FILE
-                + ", config/service/ và " + NetworkConfig.CONFIG_FILE + " (Mux port="
+                + ", " + ServiceConfigManager.SERVER_CONFIG_FILE
+                + " và " + NetworkConfig.CONFIG_FILE + " (Mux port="
                 + (networkManager != null ? networkManager.getActiveMultiplexerPort() : -1) + ").");
     }
 

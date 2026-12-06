@@ -3,9 +3,11 @@ package com.mjt.box.service;
 import com.mjt.box.engine.ProotOrchestrator;
 import com.mjt.box.ui.OutputLogger;
 import org.apache.sshd.common.AttributeRepository.AttributeKey;
+import org.apache.sshd.common.channel.ChannelOutputStream;
 import org.apache.sshd.common.file.virtualfs.VirtualFileSystemFactory;
 import org.apache.sshd.common.session.Session;
 import org.apache.sshd.common.session.SessionListener;
+import org.apache.sshd.core.CoreModuleProperties;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.ExitCallback;
 import org.apache.sshd.server.SshServer;
@@ -34,6 +36,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.PublicKey;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -158,9 +161,25 @@ public class EmbeddedSshSftpServer {
         server.setHost(bindIp);
         server.setPort(port);
 
+        int maxSsh = sshConfig != null ? sshConfig.getMaxSessions() : 0;
+        int maxSftp = sftpConfig != null ? sftpConfig.getMaxSessions() : 0;
+        int effectiveMax = (maxSsh > 0 && maxSftp > 0) ? Math.max(maxSsh, maxSftp)
+                : (maxSsh > 0 ? maxSsh : (maxSftp > 0 ? maxSftp : 1024));
+        CoreModuleProperties.MAX_CONCURRENT_SESSIONS.set(server, effectiveMax);
+        CoreModuleProperties.MAX_CONCURRENT_CHANNELS.set(server, Integer.MAX_VALUE);
+        CoreModuleProperties.NIO_WORKERS.set(server, Math.max(4, Runtime.getRuntime().availableProcessors() * 2));
+        CoreModuleProperties.IDLE_TIMEOUT.set(server, Duration.ofMinutes(30));
+        CoreModuleProperties.AUTH_TIMEOUT.set(server, Duration.ofMinutes(5));
+        CoreModuleProperties.TCP_NODELAY.set(server, true);
+        CoreModuleProperties.SOCKET_KEEPALIVE.set(server, true);
+
         SimpleGeneratorHostKeyProvider keyProvider = new SimpleGeneratorHostKeyProvider(hostKeyPath);
         keyProvider.setAlgorithm("RSA");
         keyProvider.setKeySize(2048);
+        try {
+            keyProvider.loadKeys(null);
+        } catch (Exception ignored) {
+        }
         server.setKeyPairProvider(keyProvider);
 
         configureAuthentication(server);
@@ -423,6 +442,7 @@ public class EmbeddedSshSftpServer {
         private OutputStream err;
         private ExitCallback exitCallback;
 
+        private final Object outLock = new Object();
         private volatile Process process;
         private volatile boolean destroyed = false;
         private Thread runnerThread;
@@ -466,8 +486,13 @@ public class EmbeddedSshSftpServer {
         private void runProcess(Environment env, boolean isInteractiveShell, boolean ptyRequested) {
             int exitCode = -1;
             try {
-                ProcessBuilder pb = ProotOrchestrator.createSshProcessBuilder(
+                if (out instanceof ChannelOutputStream) {
+                    ((ChannelOutputStream) out).setNoDelay(true);
+                }
+
+                ProotOrchestrator.SshProcessSpec spec = ProotOrchestrator.createSshProcessSpec(
                         sshConfig.getShellMode(), execCommand, env.getEnv());
+                ProcessBuilder pb = spec.processBuilder;
                 if (isInteractiveShell) {
                     pb.redirectErrorStream(true);
                 }
@@ -478,26 +503,31 @@ public class EmbeddedSshSftpServer {
                     return;
                 }
 
+                boolean useVirtualPty = isInteractiveShell && ptyRequested && !spec.realPty;
+                boolean crlfOutput = useVirtualPty;
+
                 if (isInteractiveShell && ptyRequested) {
-                    String banner = buildWelcomeBanner();
-                    out.write(banner.getBytes(StandardCharsets.UTF_8));
-                    out.flush();
+                    String banner = buildWelcomeBanner(spec.realPty);
+                    writeToOut(banner.getBytes(StandardCharsets.UTF_8));
+                    if (!spec.realPty && !isWindowsHost()) {
+                        writeToOut("# ".getBytes(StandardCharsets.UTF_8));
+                    }
                 }
 
-                Thread outPump = new Thread(() -> pumpOutput(process.getInputStream(), out, ptyRequested),
+                Thread outPump = new Thread(() -> pumpOutput(process.getInputStream(), crlfOutput),
                         "MJT-SSH-Out");
                 outPump.setDaemon(true);
                 outPump.start();
 
                 Thread errPump = null;
                 if (!isInteractiveShell) {
-                    errPump = new Thread(() -> pumpOutput(process.getErrorStream(), err, false),
+                    errPump = new Thread(() -> pumpError(process.getErrorStream(), err),
                             "MJT-SSH-Err");
                     errPump.setDaemon(true);
                     errPump.start();
                 }
 
-                Thread inPump = new Thread(() -> pumpInput(in, process.getOutputStream(), out, ptyRequested),
+                Thread inPump = new Thread(() -> pumpInput(in, process.getOutputStream(), useVirtualPty),
                         "MJT-SSH-In");
                 inPump.setDaemon(true);
                 inPump.start();
@@ -514,8 +544,10 @@ public class EmbeddedSshSftpServer {
                     OutputStream target = err != null ? err : out;
                     if (target != null) {
                         String msg = "[MJT-SSH] Lỗi thực thi: " + e.getMessage() + (ptyRequested ? "\r\n" : "\n");
-                        target.write(msg.getBytes(StandardCharsets.UTF_8));
-                        target.flush();
+                        synchronized (outLock) {
+                            target.write(msg.getBytes(StandardCharsets.UTF_8));
+                            target.flush();
+                        }
                     }
                 } catch (IOException ignored) {
                 }
@@ -527,22 +559,42 @@ public class EmbeddedSshSftpServer {
             }
         }
 
-        private String buildWelcomeBanner() {
+        private void writeToOut(byte[] data) throws IOException {
+            synchronized (outLock) {
+                out.write(data);
+                out.flush();
+            }
+        }
+
+        private void writeToOut(int b) throws IOException {
+            synchronized (outLock) {
+                out.write(b);
+                out.flush();
+            }
+        }
+
+        private static boolean isWindowsHost() {
+            return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+        }
+
+        private String buildWelcomeBanner(boolean realPty) {
             String[] active = ProotOrchestrator.readHealthyActiveProfile();
             String envDesc = (active != null && !"host".equals(sshConfig.getShellMode()))
-                    ? "Linux PRoot (" + active[0] + ")"
+                    ? "Linux PRoot (" + active[0] + (realPty ? " | PTY" : "") + ")"
                     : "Host Shell (" + System.getProperty("os.name") + ")";
             return "MJT Box SSH [" + envDesc + "] — nhập 'exit' để thoát.\r\n";
         }
 
-        private static void pumpOutput(InputStream src, OutputStream dst, boolean crlf) {
+        private void pumpOutput(InputStream src, boolean crlf) {
             byte[] buf = new byte[4096];
             int prev = -1;
             try {
                 int read;
                 while ((read = src.read(buf)) != -1) {
                     if (!crlf) {
-                        dst.write(buf, 0, read);
+                        byte[] copy = new byte[read];
+                        System.arraycopy(buf, 0, copy, 0, read);
+                        writeToOut(copy);
                     } else {
                         ByteArrayOutputStream converted = new ByteArrayOutputStream(read + 16);
                         for (int i = 0; i < read; i++) {
@@ -553,17 +605,28 @@ public class EmbeddedSshSftpServer {
                             converted.write(b);
                             prev = b;
                         }
-                        dst.write(converted.toByteArray());
+                        writeToOut(converted.toByteArray());
                     }
+                }
+            } catch (IOException ignored) {
+            }
+        }
+
+        private static void pumpError(InputStream src, OutputStream dst) {
+            byte[] buf = new byte[4096];
+            try {
+                int read;
+                while ((read = src.read(buf)) != -1) {
+                    dst.write(buf, 0, read);
                     dst.flush();
                 }
             } catch (IOException ignored) {
             }
         }
 
-        private void pumpInput(InputStream clientIn, OutputStream procIn, OutputStream echoOut, boolean ptyMode) {
+        private void pumpInput(InputStream clientIn, OutputStream procIn, boolean virtualPtyMode) {
             try {
-                if (!ptyMode) {
+                if (!virtualPtyMode) {
                     byte[] buf = new byte[4096];
                     int read;
                     while ((read = clientIn.read(buf)) != -1) {
@@ -580,12 +643,12 @@ public class EmbeddedSshSftpServer {
                 while ((b = clientIn.read()) != -1) {
                     if (b == '\r') {
                         lastWasCr = true;
-                        flushLineToProcess(lineBuf, procIn, echoOut);
+                        flushLineToProcess(lineBuf, procIn);
                     } else if (b == '\n') {
                         if (lastWasCr) {
                             lastWasCr = false;
                         } else {
-                            flushLineToProcess(lineBuf, procIn, echoOut);
+                            flushLineToProcess(lineBuf, procIn);
                         }
                     } else if (b == 0x7F || b == 0x08) {
                         lastWasCr = false;
@@ -597,14 +660,12 @@ public class EmbeddedSshSftpServer {
                                     break;
                                 }
                             }
-                            echoOut.write(new byte[]{'\b', ' ', '\b'});
-                            echoOut.flush();
+                            writeToOut(new byte[]{'\b', ' ', '\b'});
                         }
                     } else if (b == 0x03) {
                         lastWasCr = false;
                         lineBuf.clear();
-                        echoOut.write(new byte[]{'^', 'C', '\r', '\n'});
-                        echoOut.flush();
+                        writeToOut(new byte[]{'^', 'C', '\r', '\n'});
                         procIn.write('\n');
                         procIn.flush();
                     } else if (b == 0x04) {
@@ -619,8 +680,7 @@ public class EmbeddedSshSftpServer {
                     } else if (b >= 0x20 || b == '\t') {
                         lastWasCr = false;
                         lineBuf.add((byte) b);
-                        echoOut.write(b);
-                        echoOut.flush();
+                        writeToOut(b);
                     }
                 }
             } catch (IOException ignored) {
@@ -632,10 +692,9 @@ public class EmbeddedSshSftpServer {
             }
         }
 
-        private static void flushLineToProcess(List<Byte> lineBuf, OutputStream procIn, OutputStream echoOut)
+        private void flushLineToProcess(List<Byte> lineBuf, OutputStream procIn)
                 throws IOException {
-            echoOut.write(new byte[]{'\r', '\n'});
-            echoOut.flush();
+            writeToOut(new byte[]{'\r', '\n'});
             byte[] data = new byte[lineBuf.size() + 1];
             for (int i = 0; i < lineBuf.size(); i++) {
                 data[i] = lineBuf.get(i);
@@ -665,6 +724,12 @@ public class EmbeddedSshSftpServer {
         public void destroy(ChannelSession channel) {
             this.destroyed = true;
             destroyProcess();
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (IOException ignored) {
+                }
+            }
             if (runnerThread != null) {
                 runnerThread.interrupt();
             }
@@ -673,6 +738,10 @@ public class EmbeddedSshSftpServer {
         private void destroyProcess() {
             Process p = this.process;
             if (p != null && p.isAlive()) {
+                try {
+                    p.toHandle().descendants().forEach(ProcessHandle::destroyForcibly);
+                } catch (Exception ignored) {
+                }
                 p.destroy();
                 try {
                     if (!p.waitFor(1, TimeUnit.SECONDS)) {

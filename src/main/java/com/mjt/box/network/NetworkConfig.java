@@ -28,7 +28,8 @@ import java.util.Map;
  */
 public class NetworkConfig {
 
-    public static final String CONFIG_FILE = "config/network-config.json";
+    public static final String CONFIG_FILE = "config/network.json";
+    public static final String PREVIOUS_CONFIG_FILE = "config/network-config.json";
     public static final String LEGACY_CONFIG_FILE = "network-config.json";
 
     // ===== Cấu hình chung =====
@@ -107,9 +108,12 @@ public class NetworkConfig {
             parent.mkdirs();
         }
         if (!configFile.exists()) {
+            File prevFile = MjtPaths.resolve(PREVIOUS_CONFIG_FILE);
             File legacyFile = MjtPaths.resolve(LEGACY_CONFIG_FILE);
-            if (legacyFile.isFile()) {
-                migrateLegacyConfig(legacyFile, configFile);
+            if (prevFile.isFile()) {
+                migrateLegacyConfig(prevFile, configFile, PREVIOUS_CONFIG_FILE + ".bak");
+            } else if (legacyFile.isFile()) {
+                migrateLegacyConfig(legacyFile, configFile, LEGACY_CONFIG_FILE + ".bak");
             } else {
                 OutputLogger.warning("Không tìm thấy tệp cấu hình mạng. Đang khởi tạo " + CONFIG_FILE + "...");
                 createDefaultConfig();
@@ -123,7 +127,7 @@ public class NetworkConfig {
         return loadFromExistingFile(configFile);
     }
 
-    private static void migrateLegacyConfig(File legacyFile, File targetFile) {
+    private static void migrateLegacyConfig(File legacyFile, File targetFile, String backupFileName) {
         try {
             String raw = Files.readString(legacyFile.toPath(), StandardCharsets.UTF_8);
             Map<String, Object> root = SimpleJsonParser.parseObject(raw);
@@ -131,12 +135,12 @@ public class NetworkConfig {
             String migratedJson = toPrettyJson(root, 0) + "\n";
             Files.writeString(targetFile.toPath(), migratedJson, StandardCharsets.UTF_8);
 
-            File backup = new File(legacyFile.getParentFile(), LEGACY_CONFIG_FILE + ".bak");
+            File backup = new File(legacyFile.getParentFile(), backupFileName);
             if (!backup.exists()) {
                 legacyFile.renameTo(backup);
             }
             OutputLogger.success("Đã di chuyển cấu hình mạng sang " + targetFile.getPath()
-                    + (hadService ? " (đã bỏ mục 'service' vì chuyển sang config/service/)" : ""));
+                    + (hadService ? " (đã bỏ mục 'service' vì chuyển sang config/server.conf)" : ""));
         } catch (Exception e) {
             OutputLogger.warning("Không thể di chuyển " + legacyFile.getPath() + ": " + e.getMessage()
                     + ". Đang khởi tạo " + CONFIG_FILE + " mặc định.");
@@ -191,10 +195,10 @@ public class NetworkConfig {
                     "legacy-other", config.tcpOtherServices);
         }
 
-        // ===== 2. Mục 'service' đã được tách sang thư mục config/service/ =====
+        // ===== 2. Mục 'service' đã được tách sang config/server.conf =====
         if (root.containsKey("service")) {
             OutputLogger.info("Lưu ý: Mục 'service' trong " + CONFIG_FILE
-                    + " đã chuyển sang thư mục config/service/ (ssh-config.conf, sftp-config.conf, ftp-config.conf).");
+                    + " đã chuyển sang config/server.conf.");
         }
 
         // ===== 3. AI Assistant =====

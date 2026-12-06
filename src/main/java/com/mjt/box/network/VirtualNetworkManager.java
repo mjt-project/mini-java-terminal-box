@@ -234,7 +234,7 @@ public class VirtualNetworkManager {
             String lastServiceFp = ServiceConfigManager.computeFingerprint();
 
             OutputLogger.info("Hot-Reload: Đang theo dõi " + NetworkConfig.CONFIG_FILE
-                + " và config/service/ (cập nhật tự động mỗi 3 giây)");
+                + " và " + ServiceConfigManager.SERVER_CONFIG_FILE + " (cập nhật tự động mỗi 3 giây)");
 
             while (hotReloadRunning) {
                 try {

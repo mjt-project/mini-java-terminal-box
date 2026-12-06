@@ -258,7 +258,8 @@ public class SmartMultiplexer {
             for (String addr : addressesToTry) {
                 try {
                     InetAddress bind = InetAddress.getByName(addr);
-                    this.serverSocket = new ServerSocket(port, 50, bind);
+                    this.serverSocket = new ServerSocket(port, 256, bind);
+                    this.serverSocket.setReuseAddress(true);
                     this.actualBoundPort = port;
                     this.actualBoundAddress = addr;
 
@@ -403,13 +404,17 @@ public class SmartMultiplexer {
             ProtocolType clientHint = ProtocolSniffer.detect(initialData, initialData.length);
 
             // Tầng 1: Service SSH / SFTP / FTP (chờ tối đa 2 giây)
-            VerifiedRoute verified = tryShellStage(initialData, clientHint);
+            VerifiedRoute verified = tryShellStage(clientSocket, initialData, clientHint);
 
             if (verified == null && initialData.length == 0) {
                 byte[] lateData = tryQuickExtraPeek(clientSocket, 150);
                 if (lateData.length > 0) {
                     initialData = lateData;
                     clientHint = ProtocolSniffer.detect(initialData, initialData.length);
+                    if (clientHint == ProtocolType.SSH
+                            || ProtocolSniffer.isFtpClientHint(initialData, initialData.length)) {
+                        verified = tryShellStage(clientSocket, initialData, clientHint);
+                    }
                 }
             }
 
@@ -466,6 +471,12 @@ public class SmartMultiplexer {
 
             clientSocket.setSoTimeout(0);
             verified.backendSocket.setSoTimeout(0);
+            try {
+                clientSocket.setTcpNoDelay(true);
+                verified.backendSocket.setTcpNoDelay(true);
+                clientSocket.setKeepAlive(true);
+            } catch (SocketException ignored) {
+            }
 
             final Socket finalTarget = verified.backendSocket;
             final AtomicLong bytesC2T = new AtomicLong(initialData.length);
@@ -506,7 +517,7 @@ public class SmartMultiplexer {
     // TẦNG 1: SERVICE (SSH / SFTP / FTP) — CHỜ 2 GIÂY
     // ==========================================
 
-    private VerifiedRoute tryShellStage(byte[] initialData, ProtocolType clientHint) {
+    private VerifiedRoute tryShellStage(Socket clientSocket, byte[] initialData, ProtocolType clientHint) {
         List<ServiceEndpoint> services = this.shellServices;
         if (services == null || services.isEmpty()) return null;
 
@@ -538,12 +549,49 @@ public class SmartMultiplexer {
             return probeShellCandidates(ftpEndpoints, initialData, false, true);
         }
 
-        // Client chưa gửi byte mở đầu: ưu tiên kiểm tra FTP (client đợi 220), sau đó mới thử SSH
+        // Client chưa gửi byte mở đầu: ưu tiên kiểm tra FTP (client đợi 220),
+        // nhưng nếu phát hiện gói SSH vừa đến trễ trong lúc thăm dò thì chuyển ngay sang SSH.
         VerifiedRoute ftpMatch = probeShellCandidates(ftpEndpoints, initialData, false, true);
         if (ftpMatch != null) {
+            byte[] lateClient = drainAvailableClientBytes(clientSocket);
+            if (lateClient.length > 0) {
+                ProtocolType lateHint = ProtocolSniffer.detect(lateClient, lateClient.length);
+                if (lateHint == ProtocolType.SSH) {
+                    closeQuietly(ftpMatch.backendSocket);
+                    return probeShellCandidates(sshEndpoints, lateClient, true, false);
+                }
+                try {
+                    ftpMatch.backendSocket.getOutputStream().write(lateClient);
+                    ftpMatch.backendSocket.getOutputStream().flush();
+                } catch (IOException ignored) {
+                }
+            }
             return ftpMatch;
         }
         return probeShellCandidates(sshEndpoints, initialData, true, false);
+    }
+
+    private static byte[] drainAvailableClientBytes(Socket clientSocket) {
+        if (clientSocket == null) {
+            return new byte[0];
+        }
+        try {
+            InputStream in = clientSocket.getInputStream();
+            int avail = in.available();
+            if (avail <= 0) {
+                return new byte[0];
+            }
+            byte[] buf = new byte[Math.min(avail, BUFFER_SIZE)];
+            int read = in.read(buf);
+            if (read <= 0) {
+                return new byte[0];
+            }
+            byte[] out = new byte[read];
+            System.arraycopy(buf, 0, out, 0, read);
+            return out;
+        } catch (IOException ignored) {
+            return new byte[0];
+        }
     }
 
     private VerifiedRoute probeShellCandidates(List<ServiceEndpoint> candidates, byte[] initialData,

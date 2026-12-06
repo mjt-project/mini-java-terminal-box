@@ -1,6 +1,7 @@
 package com.mjt.box.service;
 
 import com.mjt.box.ui.OutputLogger;
+import org.apache.ftpserver.ConnectionConfigFactory;
 import org.apache.ftpserver.DataConnectionConfigurationFactory;
 import org.apache.ftpserver.FtpServer;
 import org.apache.ftpserver.FtpServerFactory;
@@ -120,6 +121,16 @@ public class EmbeddedFtpServer {
     private FtpServer buildServerInstance(String bindIp, int port, Path rootDir) {
         FtpServerFactory serverFactory = new FtpServerFactory();
 
+        ConnectionConfigFactory connCfg = new ConnectionConfigFactory();
+        int maxLogins = config.getMaxSessions() > 0 ? config.getMaxSessions() : 100;
+        connCfg.setMaxLogins(maxLogins);
+        connCfg.setMaxThreads(64);
+        connCfg.setMaxLoginFailures(10);
+        connCfg.setLoginFailureDelay(200);
+        connCfg.setAnonymousLoginEnabled(config.isAllowAnonymous());
+        connCfg.setMaxAnonymousLogins(20);
+        serverFactory.setConnectionConfig(connCfg.createConnectionConfig());
+
         ListenerFactory listenerFactory = new ListenerFactory();
         listenerFactory.setPort(port);
         if (!"0.0.0.0".equals(bindIp)) {
@@ -208,7 +219,8 @@ public class EmbeddedFtpServer {
             user.setMaxIdleTime(300);
 
             List<Authority> authorities = new ArrayList<>();
-            authorities.add(new ConcurrentLoginPermission(0, 0));
+            int maxLogins = cfg.getMaxSessions();
+            authorities.add(new ConcurrentLoginPermission(maxLogins, maxLogins));
             authorities.add(new TransferRatePermission(0, 0));
             if (writeAllowed) {
                 authorities.add(new WritePermission());
@@ -245,12 +257,12 @@ public class EmbeddedFtpServer {
 
         @Override
         public void delete(String username) throws FtpException {
-            throw new FtpException("MJT FTP không hỗ trợ xóa tài khoản trực tuyến; hãy sửa config/service/ftp-config.conf.");
+            throw new FtpException("MJT FTP không hỗ trợ xóa tài khoản trực tuyến; hãy sửa config/server.conf.");
         }
 
         @Override
         public void save(User user) throws FtpException {
-            throw new FtpException("MJT FTP không hỗ trợ ghi tài khoản trực tuyến; hãy sửa config/service/ftp-config.conf.");
+            throw new FtpException("MJT FTP không hỗ trợ ghi tài khoản trực tuyến; hãy sửa config/server.conf.");
         }
 
         @Override

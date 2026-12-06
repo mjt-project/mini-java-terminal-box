@@ -17,14 +17,14 @@ import java.util.Set;
 
 /**
  * Bộ điều phối vòng đời cho các dịch vụ tích hợp (SSH, SFTP, FTP).
- * - Đọc cấu hình từ config/service/{ssh-config.conf, sftp-config.conf, ftp-config.conf}
- * - Tự động khởi chạy các dịch vụ có enabled=true khi MJT Box khởi động
+ * - Đọc cấu hình từ config/server.conf
+ * - Tự động khởi chạy các dịch vụ có *-enable=true khi MJT Box khởi động
  * - Xuất danh sách ServiceEndpoint cho SmartMultiplexer khi smart-multiplexer-route=true
- * - Hỗ trợ Hot-Reload khi các tệp cấu hình trong config/service/ thay đổi
+ * - Hỗ trợ Hot-Reload khi config/server.conf thay đổi
  */
 public class ServiceManager {
 
-    private static final String HOST_KEY_RELATIVE_PATH = "config/service/.keys/ssh_host_key.ser";
+    private static final String HOST_KEY_RELATIVE_PATH = "config/.keys/ssh_host_key.ser";
 
     private Map<ServiceType, ServiceConfig> currentConfigs = new EnumMap<>(ServiceType.class);
     private String lastConfigFingerprint = "";
@@ -51,7 +51,7 @@ public class ServiceManager {
                 || (sftp != null && sftp.isEnabled())
                 || (ftp != null && ftp.isEnabled());
         if (!anyEnabled) {
-            OutputLogger.info("Dịch vụ tích hợp (SSH/SFTP/FTP): tất cả đang tắt (enabled=false trong config/service/).");
+            OutputLogger.info("Dịch vụ tích hợp (SSH/SFTP/FTP): tất cả đang tắt trong config/server.conf.");
             this.started = true;
             return;
         }
@@ -144,7 +144,7 @@ public class ServiceManager {
             this.lastConfigFingerprint = currentFp;
             return false;
         }
-        OutputLogger.info("Hot-Reload: Phát hiện thay đổi trong config/service/, đang khởi động lại các dịch vụ...");
+        OutputLogger.info("Hot-Reload: Phát hiện thay đổi trong config/server.conf, đang khởi động lại các dịch vụ...");
         start();
         return true;
     }

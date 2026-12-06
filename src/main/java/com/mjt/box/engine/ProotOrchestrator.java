@@ -33,6 +33,71 @@ public class ProotOrchestrator {
     private static final String PROFILE_FILE = ".mjt-profile";
     private static volatile String cachedLaunchKey;
     private static volatile LaunchConfig cachedLaunchConfig;
+    private static volatile String cachedProotExeKey;
+    private static volatile ProotCapabilities cachedProotCaps;
+    private static volatile String cachedPythonPtyKey;
+    private static volatile boolean cachedPythonPtyAvailable;
+
+    private static final String PYTHON3_PTY_SCRIPT =
+            "import fcntl,os,pty,select,struct,sys,termios\n"
+            + "def wall(fd,b):\n"
+            + "    v=memoryview(b)\n"
+            + "    while v:\n"
+            + "        n=os.write(fd,v)\n"
+            + "        v=v[n:]\n"
+            + "sh=sys.argv[1]\n"
+            + "cols=int(os.environ.get('COLUMNS','80') or '80')\n"
+            + "rows=int(os.environ.get('LINES','24') or '24')\n"
+            + "m,s=pty.openpty()\n"
+            + "try:\n"
+            + "    fcntl.ioctl(s,termios.TIOCSWINSZ,struct.pack('HHHH',rows,cols,0,0))\n"
+            + "except Exception:\n"
+            + "    pass\n"
+            + "pid=os.fork()\n"
+            + "if pid==0:\n"
+            + "    os.close(m)\n"
+            + "    os.setsid()\n"
+            + "    try:\n"
+            + "        fcntl.ioctl(s,termios.TIOCSCTTY,0)\n"
+            + "    except Exception:\n"
+            + "        pass\n"
+            + "    os.dup2(s,0);os.dup2(s,1);os.dup2(s,2)\n"
+            + "    if s>2: os.close(s)\n"
+            + "    os.execv(sh,[sh,'-i'])\n"
+            + "os.close(s)\n"
+            + "open_in=True\n"
+            + "while True:\n"
+            + "    rl=[m]+([0] if open_in else [])\n"
+            + "    try:\n"
+            + "        r,_,_=select.select(rl,[],[],0.2)\n"
+            + "    except InterruptedError:\n"
+            + "        continue\n"
+            + "    if m in r:\n"
+            + "        try: d=os.read(m,4096)\n"
+            + "        except OSError: d=b''\n"
+            + "        if not d: break\n"
+            + "        wall(1,d)\n"
+            + "    if 0 in r:\n"
+            + "        try: d=os.read(0,4096)\n"
+            + "        except OSError: d=b''\n"
+            + "        if not d:\n"
+            + "            open_in=False\n"
+            + "            try: os.write(m,b'\\x04')\n"
+            + "            except OSError: pass\n"
+            + "        else: wall(m,d)\n"
+            + "    wp,st=os.waitpid(pid,os.WNOHANG)\n"
+            + "    if wp==pid:\n"
+            + "        while True:\n"
+            + "            try:\n"
+            + "                d=os.read(m,4096)\n"
+            + "                if not d: break\n"
+            + "                wall(1,d)\n"
+            + "            except OSError: break\n"
+            + "        os.close(m)\n"
+            + "        sys.exit(os.waitstatus_to_exitcode(st) if hasattr(os,'waitstatus_to_exitcode') else (st>>8))\n"
+            + "os.close(m)\n"
+            + "_,st=os.waitpid(pid,0)\n"
+            + "sys.exit(os.waitstatus_to_exitcode(st) if hasattr(os,'waitstatus_to_exitcode') else (st>>8))\n";
 
     private volatile Process prootProcess;
     private BufferedWriter processStdin;
@@ -186,6 +251,17 @@ public class ProotOrchestrator {
         }
     }
 
+    private static ProotCapabilities getCachedCapabilities(File prootExe) {
+        String key = prootExe.getAbsolutePath() + "|" + prootExe.length() + "|" + prootExe.lastModified();
+        ProotCapabilities caps = cachedProotCaps;
+        if (caps == null || !key.equals(cachedProotExeKey)) {
+            caps = parseCapabilitiesFromHelp(queryProotHelp(prootExe));
+            cachedProotExeKey = key;
+            cachedProotCaps = caps;
+        }
+        return caps;
+    }
+
     private static ProotLaunchContext prepareProotLaunchContext(File prootExe, String rootfsDir, File resolvedRootfs,
                                                                 String shellPath, HostProfile profile,
                                                                 String seccompConfig) throws IOException {
@@ -194,7 +270,7 @@ public class ProotOrchestrator {
         File l2sDir = prepareGuestDirectories(resolvedRootfs);
         applyDistroRuntimePatches(rootfsDir, resolvedRootfs);
 
-        ProotCapabilities caps = parseCapabilitiesFromHelp(queryProotHelp(prootExe));
+        ProotCapabilities caps = getCachedCapabilities(prootExe);
         boolean useLink2Symlink = caps.link2symlink && profile.isAndroid();
         boolean useSysvIpc = caps.sysvipc && profile.isAndroid();
         boolean useKillOnExit = caps.killOnExit;
@@ -210,6 +286,50 @@ public class ProotOrchestrator {
         }
         return new ProotLaunchContext(isTermuxNativeProot, prootTmpDir, l2sDir,
                 useLink2Symlink, useSysvIpc, useKillOnExit, chosen);
+    }
+
+    private static boolean hasProotPython3Pty(File prootExe, String rootfsDir, File resolvedRootfs,
+                                              String shellPath, HostProfile profile, ProotLaunchContext ctx) {
+        String key = resolvedRootfs.getAbsolutePath();
+        if (key.equals(cachedPythonPtyKey)) {
+            return cachedPythonPtyAvailable;
+        }
+        boolean found = false;
+        try {
+            List<String> probeCmd = buildProotBaseCommand(
+                    prootExe, resolvedRootfs, MjtPaths.getBaseDir().getAbsolutePath(), ctx.launchConfig.bindPaths,
+                    ctx.useLink2Symlink, ctx.useSysvIpc, ctx.useKillOnExit);
+            probeCmd.add(shellPath);
+            probeCmd.add("-c");
+            probeCmd.add("command -v python3 >/dev/null 2>&1 && python3 -c \"import fcntl,os,pty,select,struct,termios\"");
+
+            ProcessBuilder pb = new ProcessBuilder(probeCmd).redirectErrorStream(true);
+            pb.directory(MjtPaths.getBaseDir());
+            configureEnvironment(pb.environment(), profile, ctx.isTermuxNativeProot,
+                    rootfsDir, resolvedRootfs, ctx.prootTmpDir,
+                    ctx.useLink2Symlink ? ctx.l2sDir : null, ctx.launchConfig.disableSeccomp, false);
+            Process p = pb.start();
+            if (p.waitFor(4, TimeUnit.SECONDS)) {
+                found = (p.exitValue() == 0);
+            } else {
+                p.destroyForcibly();
+            }
+        } catch (Exception ignored) {
+            found = false;
+        }
+        cachedPythonPtyKey = key;
+        cachedPythonPtyAvailable = found;
+        return found;
+    }
+
+    public static final class SshProcessSpec {
+        public final ProcessBuilder processBuilder;
+        public final boolean realPty;
+
+        public SshProcessSpec(ProcessBuilder processBuilder, boolean realPty) {
+            this.processBuilder = processBuilder;
+            this.realPty = realPty;
+        }
     }
 
     /**
@@ -249,6 +369,18 @@ public class ProotOrchestrator {
      */
     public static ProcessBuilder createSshProcessBuilder(String shellMode, String execCommand,
                                                          Map<String, String> sshEnv) throws IOException {
+        return createSshProcessSpec(shellMode, execCommand, sshEnv).processBuilder;
+    }
+
+    /**
+     * Tạo ProcessBuilder + cờ realPty cho phiên SSH (interactive shell hoặc exec command).
+     * Trên Linux PRoot:
+     *   - Nếu có python3 trong guest -> mở PTY thực sự (pty.openpty + TIOCSCTTY + setsid) để chạy shell -i đầy đủ.
+     *   - Nếu chưa có python3 (vd Alpine tối giản) -> tách phiên bằng setsid và chạy shell không dùng -i,
+     *     tránh lỗi SIGTTIN/treo /dev/tty khi chạy qua Java pipe.
+     */
+    public static SshProcessSpec createSshProcessSpec(String shellMode, String execCommand,
+                                                      Map<String, String> sshEnv) throws IOException {
         String mode = shellMode == null ? "auto" : shellMode.trim().toLowerCase(Locale.ROOT);
         HostProfile profile = HardwareProber.probeHost();
         File baseDir = MjtPaths.getBaseDir();
@@ -275,12 +407,27 @@ public class ProotOrchestrator {
                     List<String> cmd = buildProotBaseCommand(
                             prootExe, resolvedRootfs, baseDir.getAbsolutePath(), ctx.launchConfig.bindPaths,
                             ctx.useLink2Symlink, ctx.useSysvIpc, ctx.useKillOnExit);
-                    cmd.add(shellPath);
+
+                    boolean useRealPty = false;
                     if (execCommand != null && !execCommand.isEmpty()) {
+                        cmd.add(shellPath);
                         cmd.add("-c");
                         cmd.add(execCommand);
+                    } else if (hasProotPython3Pty(prootExe, rootfsDir, resolvedRootfs, shellPath, profile, ctx)) {
+                        cmd.add("python3");
+                        cmd.add("-c");
+                        cmd.add(PYTHON3_PTY_SCRIPT);
+                        cmd.add(shellPath);
+                        useRealPty = true;
                     } else {
-                        cmd.add("-i");
+                        String safeDetachedCmd = "if command -v setsid >/dev/null 2>&1; then exec setsid "
+                                + shellPath + "; "
+                                + "elif command -v busybox >/dev/null 2>&1 && busybox setsid true 2>/dev/null; then exec busybox setsid "
+                                + shellPath + "; "
+                                + "else exec " + shellPath + "; fi";
+                        cmd.add("/bin/sh");
+                        cmd.add("-c");
+                        cmd.add(safeDetachedCmd);
                     }
 
                     ProcessBuilder pb = new ProcessBuilder(cmd);
@@ -292,7 +439,7 @@ public class ProotOrchestrator {
                     pb.environment().put("HOME", "/root");
                     pb.environment().put("USER", "root");
                     applySafeSshEnv(pb.environment(), sshEnv);
-                    return pb;
+                    return new SshProcessSpec(pb, useRealPty);
                 }
             } catch (Exception e) {
                 if ("proot".equals(mode)) {
@@ -311,27 +458,34 @@ public class ProotOrchestrator {
             } else {
                 hostCmd.add("/Q");
             }
-        } else {
-            String hostShell = new File("/bin/bash").canExecute() ? "/bin/bash" : "/bin/sh";
+            ProcessBuilder pb = new ProcessBuilder(hostCmd);
+            pb.directory(baseDir);
+            applySafeSshEnv(pb.environment(), sshEnv);
+            return new SshProcessSpec(pb, false);
+        }
+
+        String hostShell = new File("/bin/bash").canExecute() ? "/bin/bash" : "/bin/sh";
+        if (execCommand != null && !execCommand.isEmpty()) {
             hostCmd.add(hostShell);
-            if (execCommand != null && !execCommand.isEmpty()) {
-                hostCmd.add("-c");
-                hostCmd.add(execCommand);
-            } else {
-                hostCmd.add("-i");
-            }
+            hostCmd.add("-c");
+            hostCmd.add(execCommand);
+        } else {
+            hostCmd.add("/bin/sh");
+            hostCmd.add("-c");
+            hostCmd.add("if command -v setsid >/dev/null 2>&1; then exec setsid " + hostShell
+                    + "; else exec " + hostShell + "; fi");
         }
         ProcessBuilder pb = new ProcessBuilder(hostCmd);
         pb.directory(baseDir);
         applySafeSshEnv(pb.environment(), sshEnv);
-        return pb;
+        return new SshProcessSpec(pb, false);
     }
 
     private static void applySafeSshEnv(Map<String, String> targetEnv, Map<String, String> sshEnv) {
         if (sshEnv == null || sshEnv.isEmpty()) {
             return;
         }
-        for (String key : new String[]{"TERM", "LANG", "LC_ALL", "COLORTERM"}) {
+        for (String key : new String[]{"TERM", "LANG", "LC_ALL", "COLORTERM", "COLUMNS", "LINES"}) {
             String val = sshEnv.get(key);
             if (val != null && !val.trim().isEmpty()) {
                 targetEnv.put(key, val.trim());
