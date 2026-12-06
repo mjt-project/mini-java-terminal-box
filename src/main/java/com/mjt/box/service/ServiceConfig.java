@@ -24,6 +24,8 @@ public class ServiceConfig {
     private final String passivePorts;
     private final String passiveExternalAddress;
     private final boolean allowAnonymous;
+    private final String displayHost;
+    private final String promptSymbol;
 
     public ServiceConfig(ServiceType type, boolean enabled, boolean smartPlexRoute,
                          String username, String password, String ip,
@@ -31,6 +33,19 @@ public class ServiceConfig {
                          String rootDir, boolean readOnly, String shellMode,
                          String authorizedKeysFile, String passivePorts,
                          String passiveExternalAddress, boolean allowAnonymous) {
+        this(type, enabled, smartPlexRoute, username, password, ip,
+                portRaw, explicitPort, maxSessions, rootDir, readOnly, shellMode,
+                authorizedKeysFile, passivePorts, passiveExternalAddress, allowAnonymous,
+                "", "auto");
+    }
+
+    public ServiceConfig(ServiceType type, boolean enabled, boolean smartPlexRoute,
+                         String username, String password, String ip,
+                         String portRaw, int explicitPort, int maxSessions,
+                         String rootDir, boolean readOnly, String shellMode,
+                         String authorizedKeysFile, String passivePorts,
+                         String passiveExternalAddress, boolean allowAnonymous,
+                         String displayHost, String promptSymbol) {
         this.type = Objects.requireNonNull(type, "type");
         this.enabled = enabled;
         this.smartPlexRoute = smartPlexRoute;
@@ -51,6 +66,9 @@ public class ServiceConfig {
         this.passivePorts = normPassive.isEmpty() ? "auto" : normPassive;
         this.passiveExternalAddress = passiveExternalAddress != null ? passiveExternalAddress.trim() : "";
         this.allowAnonymous = allowAnonymous;
+        this.displayHost = displayHost != null ? displayHost.trim() : "";
+        String normPromptSym = promptSymbol != null ? promptSymbol.trim() : "auto";
+        this.promptSymbol = normPromptSym.isEmpty() ? "auto" : normPromptSym;
     }
 
     public ServiceType getType() { return type; }
@@ -70,6 +88,21 @@ public class ServiceConfig {
     public String getPassivePorts() { return passivePorts; }
     public String getPassiveExternalAddress() { return passiveExternalAddress; }
     public boolean isAllowAnonymous() { return allowAnonymous; }
+    public String getDisplayHost() { return displayHost; }
+    public String getPromptSymbol() { return promptSymbol; }
+
+    /**
+     * Trả về tên miền / địa chỉ chữ (nếu được cấu hình trong server.conf) hoặc địa chỉ IP số để hiển thị prompt.
+     */
+    public String resolvePromptHost() {
+        if (!displayHost.isEmpty()) {
+            return displayHost;
+        }
+        if (!ip.isEmpty() && !"0.0.0.0".equals(ip) && !"::".equals(ip) && !"*".equals(ip)) {
+            return ip;
+        }
+        return "127.0.0.1";
+    }
 
     public boolean hasValidPasswordCredentials() {
         return !username.isEmpty() && !password.isEmpty();
@@ -95,13 +128,16 @@ public class ServiceConfig {
                 && Objects.equals(shellMode, that.shellMode)
                 && Objects.equals(authorizedKeysFile, that.authorizedKeysFile)
                 && Objects.equals(passivePorts, that.passivePorts)
-                && Objects.equals(passiveExternalAddress, that.passiveExternalAddress);
+                && Objects.equals(passiveExternalAddress, that.passiveExternalAddress)
+                && Objects.equals(displayHost, that.displayHost)
+                && Objects.equals(promptSymbol, that.promptSymbol);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(type, enabled, smartPlexRoute, username, password, ip,
                 portRaw, explicitPort, maxSessions, rootDir, readOnly, shellMode,
-                authorizedKeysFile, passivePorts, passiveExternalAddress, allowAnonymous);
+                authorizedKeysFile, passivePorts, passiveExternalAddress, allowAnonymous,
+                displayHost, promptSymbol);
     }
 }

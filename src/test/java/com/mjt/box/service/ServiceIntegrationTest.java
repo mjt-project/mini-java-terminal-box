@@ -1,6 +1,7 @@
 package com.mjt.box.service;
 
 import com.mjt.box.config.MjtPaths;
+import com.mjt.box.engine.ProotOrchestrator;
 import com.mjt.box.network.NetworkConfig;
 import com.mjt.box.network.ServiceEndpoint;
 import com.mjt.box.network.SimpleJsonParser;
@@ -32,6 +33,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -352,6 +354,147 @@ class ServiceIntegrationTest {
                     });
                 }
             }
+        }
+    }
+
+    @Test
+    void supportsCtrlCInterruptHistoryAndScreenClearInVirtualPty() throws Exception {
+        MjtPaths.init(tempDir.toFile());
+        Files.createDirectories(tempDir.resolve("config"));
+
+        int sshPort = findFreePort();
+        Files.writeString(tempDir.resolve("config/server.conf"),
+                "ssh-enable=true\n"
+                        + "sftp-enable=false\n"
+                        + "ftp-enable=false\n"
+                        + "smart-multiplexer-route=false\n"
+                        + "ip=127.0.0.1\n"
+                        + "ssh-username=mjt\nssh-password=PtyPass123\nssh-port=" + sshPort + "\nssh-shell-mode=host\n",
+                StandardCharsets.UTF_8);
+
+        serviceManager = new ServiceManager();
+        serviceManager.start();
+
+        boolean win = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+        try (SshClient client = SshClient.setUpDefaultClient()) {
+            client.start();
+            try (ClientSession sess = client.connect("mjt", "127.0.0.1", sshPort)
+                    .verify(5, TimeUnit.SECONDS).getSession()) {
+                sess.addPasswordIdentity("PtyPass123");
+                sess.auth().verify(5, TimeUnit.SECONDS);
+
+                ChannelShell shell = sess.createShellChannel();
+                shell.setPtyType("xterm-256color");
+                shell.setPtyColumns(120);
+                shell.setPtyLines(40);
+                PipedOutputStream inWriter = new PipedOutputStream();
+                PipedInputStream inPipe = new PipedInputStream(inWriter);
+                ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+                shell.setIn(inPipe);
+                shell.setOut(outBuf);
+                shell.setErr(outBuf);
+                shell.open().verify(5, TimeUnit.SECONDS);
+
+                Thread.sleep(500);
+
+                // 1. Run echo HIST_MARKER and recall it via fragmented Up-Arrow (\x1B then [A)
+                inWriter.write("echo HIST_MARKER\r".getBytes(StandardCharsets.US_ASCII));
+                inWriter.flush();
+                Thread.sleep(450);
+
+                inWriter.write(0x1B);
+                inWriter.flush();
+                Thread.sleep(8);
+                inWriter.write("[A\r".getBytes(StandardCharsets.US_ASCII));
+                inWriter.flush();
+                Thread.sleep(450);
+
+                // 2. Start long-running foreground child, then stop it via Ctrl+C (0x03)
+                String longCmd = win ? "ping -n 30 127.0.0.1\r" : "sleep 30\r";
+                inWriter.write(longCmd.getBytes(StandardCharsets.US_ASCII));
+                inWriter.flush();
+                Thread.sleep(600);
+
+                inWriter.write(0x03);
+                inWriter.flush();
+                Thread.sleep(500);
+
+                // 3. Ctrl+L screen clear + verify shell is responsive after Ctrl+C
+                inWriter.write(0x0C);
+                inWriter.write("echo AFTER_CTRL_C\r".getBytes(StandardCharsets.US_ASCII));
+                inWriter.flush();
+                Thread.sleep(500);
+
+                inWriter.write("exit\r".getBytes(StandardCharsets.US_ASCII));
+                inWriter.flush();
+                shell.waitFor(EnumSet.of(ClientChannelEvent.CLOSED), 5000);
+
+                String captured = outBuf.toString(StandardCharsets.UTF_8);
+                assertTrue(captured.contains("MJT Box SSH"), "Missing banner: " + captured);
+                // HIST_MARKER should appear in command output at least twice (original + Up-arrow replay)
+                int first = captured.indexOf("HIST_MARKER");
+                int second = first >= 0 ? captured.indexOf("HIST_MARKER", first + 1) : -1;
+                assertTrue(second > first, "Up-Arrow history recall failed: " + captured);
+                assertTrue(captured.contains("^C"), "Expected Ctrl+C echo: " + captured);
+                assertTrue(captured.contains("AFTER_CTRL_C"), "Shell unresponsive after Ctrl+C: " + captured);
+                shell.close();
+            }
+        }
+    }
+
+    @Test
+    void createsSshProcessSpecWithDefaultTermAndPtyRequestedFlag() throws Exception {
+        MjtPaths.init(tempDir.toFile());
+        ProotOrchestrator.SshProcessSpec noTermSpec =
+                ProotOrchestrator.createSshProcessSpec("host", null, Collections.emptyMap(), false);
+        assertFalse(noTermSpec.realPty, "ptyRequested=false must not allocate PTY");
+        assertEquals("pipe", noTermSpec.ptyMethod);
+        assertEquals("xterm-256color", noTermSpec.processBuilder.environment().get("TERM"));
+
+        ProotOrchestrator.SshProcessSpec sizedSpec =
+                ProotOrchestrator.createSshProcessSpec("host", "echo ok",
+                        Map.of("TERM", "vt100", "COLUMNS", "132", "LINES", "48"), true);
+        assertFalse(sizedSpec.realPty);
+        assertEquals("exec", sizedSpec.ptyMethod);
+        assertEquals("vt100", sizedSpec.processBuilder.environment().get("TERM"));
+        assertEquals("132", sizedSpec.processBuilder.environment().get("COLUMNS"));
+        assertEquals("48", sizedSpec.processBuilder.environment().get("LINES"));
+    }
+
+    @Test
+    void resolvesNumericIpOrConfiguredHostnameForSshPrompt() throws Exception {
+        MjtPaths.init(tempDir.toFile());
+        Files.createDirectories(tempDir.resolve("config"));
+
+        // 1. Không cấu hình hostname -> dùng địa chỉ IP số (ip=127.0.0.1)
+        Files.writeString(tempDir.resolve("config/server.conf"),
+                "ssh-enable=true\nip=127.0.0.1\nssh-username=admin\nssh-password=Pass123\n",
+                StandardCharsets.UTF_8);
+        ServiceConfig numericCfg = ServiceConfigManager.load(ServiceType.SSH);
+        assertEquals("127.0.0.1", numericCfg.resolvePromptHost());
+
+        // 2. Có thêm địa chỉ chữ trong config/server.config (hỗ trợ tên file cấu hình thay thế)
+        Files.deleteIfExists(tempDir.resolve("config/server.conf"));
+        Files.writeString(tempDir.resolve("config/server.config"),
+                "ssh-enable=true\nip=127.0.0.1\nhostname=node11.zampto.net\nssh-username=admin\nssh-password=Pass123\n",
+                StandardCharsets.UTF_8);
+        ServiceConfig namedCfg = ServiceConfigManager.load(ServiceType.SSH);
+        assertEquals("node11.zampto.net", namedCfg.resolvePromptHost());
+
+        ProotOrchestrator.SshProcessSpec spec = ProotOrchestrator.createSshProcessSpec(
+                "host", null, Collections.emptyMap(), true,
+                namedCfg.getUsername(), namedCfg.resolvePromptHost(), "auto");
+        boolean win = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+        if (win) {
+            String winPrompt = spec.processBuilder.environment().get("PROMPT");
+            assertNotNull(winPrompt);
+            assertTrue(winPrompt.startsWith("admin@node11.zampto.net:$P$G"),
+                    "Unexpected Windows PROMPT: " + winPrompt);
+        } else {
+            String ps1 = spec.processBuilder.environment().get("PS1");
+            assertNotNull(ps1);
+            assertTrue(ps1.startsWith("admin@node11.zampto.net:"),
+                    "Unexpected POSIX PS1: " + ps1);
         }
     }
 

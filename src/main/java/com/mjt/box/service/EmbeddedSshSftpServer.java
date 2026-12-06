@@ -1,5 +1,6 @@
 package com.mjt.box.service;
 
+import com.mjt.box.config.MjtPaths;
 import com.mjt.box.engine.ProotOrchestrator;
 import com.mjt.box.ui.OutputLogger;
 import org.apache.sshd.common.AttributeRepository.AttributeKey;
@@ -10,6 +11,8 @@ import org.apache.sshd.common.session.SessionListener;
 import org.apache.sshd.core.CoreModuleProperties;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.ExitCallback;
+import org.apache.sshd.server.Signal;
+import org.apache.sshd.server.SignalListener;
 import org.apache.sshd.server.SshServer;
 import org.apache.sshd.server.config.keys.AuthorizedKeysAuthenticator;
 import org.apache.sshd.server.auth.pubkey.PublickeyAuthenticator;
@@ -33,6 +36,7 @@ import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.PublicKey;
@@ -44,6 +48,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 /**
  * Máy chủ SSH / SFTP tích hợp dựa trên Apache MINA SSHD.
@@ -443,8 +448,24 @@ public class EmbeddedSshSftpServer {
         private ExitCallback exitCallback;
 
         private final Object outLock = new Object();
+        private final Object inLock = new Object();
+        private final Object promptLock = new Object();
         private volatile Process process;
+        private volatile OutputStream procIn;
         private volatile boolean destroyed = false;
+        private volatile boolean realPtyActive = false;
+        private volatile boolean enableJavaPrompt = false;
+        private volatile boolean awaitingPrompt = false;
+        private volatile boolean sawOutputSinceSubmit = false;
+        private volatile boolean lastOutEndedWithNewline = true;
+        private volatile long lastSubmitTimeMs = 0L;
+        private volatile long lastOutByteTimeMs = 0L;
+        private volatile long lastCtrlCTimeMs = 0L;
+        private volatile String promptUser = "mjt";
+        private volatile String promptHost = "127.0.0.1";
+        private volatile String promptSymbol = "$";
+        private volatile Path workspaceRealPath;
+        private volatile Path rootfsRealPath;
         private Thread runnerThread;
 
         MjtProcessCommand(ServiceConfig sshConfig, String execCommand) {
@@ -475,7 +496,13 @@ public class EmbeddedSshSftpServer {
 
             boolean isInteractiveShell = (execCommand == null);
             boolean ptyRequested = isInteractiveShell
-                    && (!env.getPtyModes().isEmpty() || env.getEnv().containsKey(Environment.ENV_TERM));
+                    && (!env.getPtyModes().isEmpty()
+                        || env.getEnv().containsKey(Environment.ENV_TERM)
+                        || env.getEnv().containsKey(Environment.ENV_COLUMNS));
+
+            this.promptUser = ProotOrchestrator.sanitizePromptToken(session.getUsername(),
+                    ProotOrchestrator.sanitizePromptToken(sshConfig.getUsername(), "mjt"));
+            this.promptHost = ProotOrchestrator.sanitizePromptToken(sshConfig.resolvePromptHost(), "127.0.0.1");
 
             this.runnerThread = new Thread(() -> runProcess(env, isInteractiveShell, ptyRequested),
                     "MJT-SSH-" + (isInteractiveShell ? "Shell" : "Exec") + "-" + session.getUsername());
@@ -485,13 +512,27 @@ public class EmbeddedSshSftpServer {
 
         private void runProcess(Environment env, boolean isInteractiveShell, boolean ptyRequested) {
             int exitCode = -1;
+            SignalListener signalListener = null;
+            Thread promptThread = null;
             try {
                 if (out instanceof ChannelOutputStream) {
                     ((ChannelOutputStream) out).setNoDelay(true);
                 }
 
+                this.workspaceRealPath = resolveRealOrNormalizedPath(MjtPaths.getBaseDir().toPath());
+                String[] activeProfile = !"host".equals(sshConfig.getShellMode())
+                        ? ProotOrchestrator.readHealthyActiveProfile()
+                        : null;
+                this.rootfsRealPath = (activeProfile != null)
+                        ? resolveRealOrNormalizedPath(MjtPaths.resolve(activeProfile[0]).toPath())
+                        : null;
+                String activeShell = (activeProfile != null) ? activeProfile[1] : "/bin/sh";
+                this.promptSymbol = ProotOrchestrator.resolvePromptSymbol(
+                        sshConfig.getPromptSymbol(), activeShell, null);
+
                 ProotOrchestrator.SshProcessSpec spec = ProotOrchestrator.createSshProcessSpec(
-                        sshConfig.getShellMode(), execCommand, env.getEnv());
+                        sshConfig.getShellMode(), execCommand, env.getEnv(), ptyRequested,
+                        this.promptUser, this.promptHost, sshConfig.getPromptSymbol());
                 ProcessBuilder pb = spec.processBuilder;
                 if (isInteractiveShell) {
                     pb.redirectErrorStream(true);
@@ -503,15 +544,34 @@ public class EmbeddedSshSftpServer {
                     return;
                 }
 
+                this.realPtyActive = spec.realPty;
+                this.procIn = this.process.getOutputStream();
+
+                if (isInteractiveShell) {
+                    signalListener = (ch, signal) -> {
+                        if (signal == Signal.INT) {
+                            handleInterruptSignal();
+                        }
+                    };
+                    env.addSignalListener(signalListener, Signal.INT);
+                }
+
                 boolean useVirtualPty = isInteractiveShell && ptyRequested && !spec.realPty;
                 boolean crlfOutput = useVirtualPty;
+                this.enableJavaPrompt = useVirtualPty && !isWindowsHost();
 
                 if (isInteractiveShell && ptyRequested) {
-                    String banner = buildWelcomeBanner(spec.realPty);
+                    String banner = buildWelcomeBanner(spec);
                     writeToOut(banner.getBytes(StandardCharsets.UTF_8));
-                    if (!spec.realPty && !isWindowsHost()) {
-                        writeToOut("# ".getBytes(StandardCharsets.UTF_8));
+                    if (this.enableJavaPrompt) {
+                        writeToOut(formatFallbackPrompt(this.process).getBytes(StandardCharsets.UTF_8));
                     }
+                }
+
+                if (this.enableJavaPrompt) {
+                    promptThread = new Thread(this::runPromptLoop, "MJT-SSH-Prompt");
+                    promptThread.setDaemon(true);
+                    promptThread.start();
                 }
 
                 Thread outPump = new Thread(() -> pumpOutput(process.getInputStream(), crlfOutput),
@@ -527,12 +587,19 @@ public class EmbeddedSshSftpServer {
                     errPump.start();
                 }
 
-                Thread inPump = new Thread(() -> pumpInput(in, process.getOutputStream(), useVirtualPty),
+                Thread inPump = new Thread(() -> pumpInput(in, this.procIn, useVirtualPty),
                         "MJT-SSH-In");
                 inPump.setDaemon(true);
                 inPump.start();
 
                 exitCode = process.waitFor();
+                synchronized (promptLock) {
+                    awaitingPrompt = false;
+                    promptLock.notifyAll();
+                }
+                if (promptThread != null) {
+                    promptThread.join(500);
+                }
                 outPump.join(1500);
                 if (errPump != null) {
                     errPump.join(1500);
@@ -552,6 +619,16 @@ public class EmbeddedSshSftpServer {
                 } catch (IOException ignored) {
                 }
             } finally {
+                if (signalListener != null) {
+                    try {
+                        env.removeSignalListener(signalListener);
+                    } catch (Exception ignored) {
+                    }
+                }
+                synchronized (promptLock) {
+                    awaitingPrompt = false;
+                    promptLock.notifyAll();
+                }
                 destroyProcess();
                 if (exitCallback != null) {
                     exitCallback.onExit(exitCode);
@@ -577,12 +654,16 @@ public class EmbeddedSshSftpServer {
             return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
         }
 
-        private String buildWelcomeBanner(boolean realPty) {
+        private String buildWelcomeBanner(ProotOrchestrator.SshProcessSpec spec) {
             String[] active = ProotOrchestrator.readHealthyActiveProfile();
-            String envDesc = (active != null && !"host".equals(sshConfig.getShellMode()))
-                    ? "Linux PRoot (" + active[0] + (realPty ? " | PTY" : "") + ")"
+            boolean usingProot = active != null && !"host".equals(sshConfig.getShellMode());
+            String envDesc = usingProot
+                    ? "Linux PRoot (" + active[0] + ")"
                     : "Host Shell (" + System.getProperty("os.name") + ")";
-            return "MJT Box SSH [" + envDesc + "] — nhập 'exit' để thoát.\r\n";
+            String ptyStatus = spec.realPty
+                    ? " | PTY: " + spec.ptyMethod
+                    : (isWindowsHost() ? " | Pipe" : " | Pipe-Fallback — Ctrl+C để ngắt lệnh");
+            return "MJT Box SSH [" + envDesc + ptyStatus + "] — nhập 'exit' để thoát.\r\n";
         }
 
         private void pumpOutput(InputStream src, boolean crlf) {
@@ -591,10 +672,10 @@ public class EmbeddedSshSftpServer {
             try {
                 int read;
                 while ((read = src.read(buf)) != -1) {
+                    byte[] payload;
                     if (!crlf) {
-                        byte[] copy = new byte[read];
-                        System.arraycopy(buf, 0, copy, 0, read);
-                        writeToOut(copy);
+                        payload = new byte[read];
+                        System.arraycopy(buf, 0, payload, 0, read);
                     } else {
                         ByteArrayOutputStream converted = new ByteArrayOutputStream(read + 16);
                         for (int i = 0; i < read; i++) {
@@ -605,7 +686,17 @@ public class EmbeddedSshSftpServer {
                             converted.write(b);
                             prev = b;
                         }
-                        writeToOut(converted.toByteArray());
+                        payload = converted.toByteArray();
+                    }
+                    synchronized (outLock) {
+                        out.write(payload);
+                        out.flush();
+                        if (payload.length > 0) {
+                            lastOutByteTimeMs = System.currentTimeMillis();
+                            sawOutputSinceSubmit = true;
+                            byte last = payload[payload.length - 1];
+                            lastOutEndedWithNewline = (last == '\n' || last == '\r');
+                        }
                     }
                 }
             } catch (IOException ignored) {
@@ -624,31 +715,187 @@ public class EmbeddedSshSftpServer {
             }
         }
 
+        private void runPromptLoop() {
+            while (!destroyed) {
+                Process p = this.process;
+                if (p == null || !p.isAlive()) {
+                    break;
+                }
+                if (awaitingPrompt) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastSubmitTimeMs >= 95L
+                            && now - lastOutByteTimeMs >= 95L
+                            && !hasActiveForegroundChild(p)) {
+                        try {
+                            synchronized (outLock) {
+                                if (awaitingPrompt && !destroyed && p.isAlive() && !hasActiveForegroundChild(p)) {
+                                    awaitingPrompt = false;
+                                    String prompt = ((sawOutputSinceSubmit && !lastOutEndedWithNewline) ? "\r\n" : "")
+                                            + formatFallbackPrompt(p);
+                                    out.write(prompt.getBytes(StandardCharsets.UTF_8));
+                                    out.flush();
+                                    lastOutEndedWithNewline = false;
+                                }
+                            }
+                        } catch (IOException ignored) {
+                            break;
+                        }
+                    }
+                }
+                synchronized (promptLock) {
+                    if (destroyed) {
+                        break;
+                    }
+                    try {
+                        promptLock.wait(55L);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+        }
+
+        private static boolean isShellCommandName(ProcessHandle ph) {
+            String cmd = ph.info().command().orElse("");
+            int slash = Math.max(cmd.lastIndexOf('/'), cmd.lastIndexOf('\\'));
+            String base = (slash >= 0 ? cmd.substring(slash + 1) : cmd).toLowerCase(Locale.ROOT);
+            return "sh".equals(base) || "ash".equals(base) || "bash".equals(base)
+                    || "dash".equals(base) || "zsh".equals(base) || "mksh".equals(base);
+        }
+
+        private static List<ProcessHandle> findForegroundTargets(Process p) {
+            if (p == null || !p.isAlive()) {
+                return Collections.emptyList();
+            }
+            ProcessHandle root = p.toHandle();
+            String rootCmd = root.info().command().orElse("");
+            int slash = Math.max(rootCmd.lastIndexOf('/'), rootCmd.lastIndexOf('\\'));
+            String rootBase = (slash >= 0 ? rootCmd.substring(slash + 1) : rootCmd).toLowerCase(Locale.ROOT);
+            if (!isWindowsHost() && rootBase.contains("proot")) {
+                List<ProcessHandle> direct = root.children().collect(Collectors.toList());
+                ProcessHandle loginShell = null;
+                for (ProcessHandle ch : direct) {
+                    if (isShellCommandName(ch)) {
+                        loginShell = ch;
+                        break;
+                    }
+                }
+                if (loginShell != null) {
+                    return loginShell.descendants().collect(Collectors.toList());
+                }
+                return Collections.emptyList();
+            }
+            return root.descendants().collect(Collectors.toList());
+        }
+
+        private static boolean hasActiveForegroundChild(Process p) {
+            return !findForegroundTargets(p).isEmpty();
+        }
+
+        private static boolean interruptForegroundJobs(Process p, boolean forceEscalate) {
+            List<ProcessHandle> targets = findForegroundTargets(p);
+            if (targets.isEmpty()) {
+                return false;
+            }
+            // Đảo ngược thứ tự để gửi tín hiệu từ tiến trình con sâu nhất trở lên
+            Collections.reverse(targets);
+            if (isWindowsHost()) {
+                for (ProcessHandle ph : targets) {
+                    try {
+                        if (forceEscalate) {
+                            ph.destroyForcibly();
+                        } else {
+                            ph.destroy();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+                return true;
+            }
+
+            List<String> killCmd = new ArrayList<>();
+            killCmd.add("kill");
+            killCmd.add(forceEscalate ? "-TERM" : "-INT");
+            for (ProcessHandle ph : targets) {
+                killCmd.add(Long.toString(ph.pid()));
+            }
+            boolean killSucceeded = false;
+            try {
+                Process kp = new ProcessBuilder(killCmd).redirectErrorStream(true).start();
+                if (kp.waitFor(2, TimeUnit.SECONDS) && kp.exitValue() == 0) {
+                    killSucceeded = true;
+                }
+            } catch (Exception ignored) {
+            }
+            if (!killSucceeded || forceEscalate) {
+                for (ProcessHandle ph : targets) {
+                    try {
+                        if (forceEscalate) {
+                            ph.destroyForcibly();
+                        } else {
+                            ph.destroy();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+            return true;
+        }
+
+        private void handleInterruptSignal() {
+            OutputStream pi = this.procIn;
+            Process p = this.process;
+            if (pi == null || p == null || !p.isAlive()) {
+                return;
+            }
+            if (this.realPtyActive) {
+                try {
+                    synchronized (inLock) {
+                        pi.write(0x03);
+                        pi.flush();
+                    }
+                } catch (IOException ignored) {
+                }
+                return;
+            }
+            long now = System.currentTimeMillis();
+            boolean escalate = (now - this.lastCtrlCTimeMs) < 1500L;
+            this.lastCtrlCTimeMs = now;
+            interruptForegroundJobs(p, escalate);
+        }
+
         private void pumpInput(InputStream clientIn, OutputStream procIn, boolean virtualPtyMode) {
             try {
                 if (!virtualPtyMode) {
                     byte[] buf = new byte[4096];
                     int read;
                     while ((read = clientIn.read(buf)) != -1) {
-                        procIn.write(buf, 0, read);
-                        procIn.flush();
+                        synchronized (inLock) {
+                            procIn.write(buf, 0, read);
+                            procIn.flush();
+                        }
                     }
-                    procIn.close();
+                    synchronized (inLock) {
+                        procIn.close();
+                    }
                     return;
                 }
 
                 List<Byte> lineBuf = new ArrayList<>();
+                List<String> history = new ArrayList<>();
+                int historyIdx = 0;
                 boolean lastWasCr = false;
                 int b;
                 while ((b = clientIn.read()) != -1) {
                     if (b == '\r') {
                         lastWasCr = true;
-                        flushLineToProcess(lineBuf, procIn);
+                        historyIdx = recordAndFlushLine(lineBuf, history, procIn);
                     } else if (b == '\n') {
                         if (lastWasCr) {
                             lastWasCr = false;
                         } else {
-                            flushLineToProcess(lineBuf, procIn);
+                            historyIdx = recordAndFlushLine(lineBuf, history, procIn);
                         }
                     } else if (b == 0x7F || b == 0x08) {
                         lastWasCr = false;
@@ -665,19 +912,76 @@ public class EmbeddedSshSftpServer {
                     } else if (b == 0x03) {
                         lastWasCr = false;
                         lineBuf.clear();
+                        historyIdx = history.size();
+                        long now = System.currentTimeMillis();
+                        boolean escalate = (now - this.lastCtrlCTimeMs) < 1500L;
+                        this.lastCtrlCTimeMs = now;
+
                         writeToOut(new byte[]{'^', 'C', '\r', '\n'});
-                        procIn.write('\n');
-                        procIn.flush();
+                        boolean killedJob = interruptForegroundJobs(this.process, escalate);
+                        if (!killedJob && this.enableJavaPrompt) {
+                            synchronized (promptLock) {
+                                this.awaitingPrompt = false;
+                            }
+                            writeToOut(formatFallbackPrompt(this.process).getBytes(StandardCharsets.UTF_8));
+                        } else if (this.enableJavaPrompt) {
+                            synchronized (promptLock) {
+                                this.sawOutputSinceSubmit = true;
+                                this.lastOutEndedWithNewline = true;
+                                this.lastSubmitTimeMs = now;
+                                this.lastOutByteTimeMs = now;
+                                this.awaitingPrompt = true;
+                                promptLock.notifyAll();
+                            }
+                        }
+                    } else if (b == 0x1C) {
+                        lastWasCr = false;
+                        lineBuf.clear();
+                        writeToOut(new byte[]{'^', '\\', '\r', '\n'});
+                        interruptForegroundJobs(this.process, true);
+                    } else if (b == 0x0C) {
+                        lastWasCr = false;
+                        byte[] current = toByteArray(lineBuf);
+                        synchronized (outLock) {
+                            out.write("\u001b[2J\u001b[H".getBytes(StandardCharsets.UTF_8));
+                            if (this.enableJavaPrompt) {
+                                out.write(formatFallbackPrompt(this.process).getBytes(StandardCharsets.UTF_8));
+                            }
+                            if (current.length > 0) {
+                                out.write(current);
+                            }
+                            out.flush();
+                        }
                     } else if (b == 0x04) {
                         lastWasCr = false;
                         if (lineBuf.isEmpty()) {
-                            procIn.close();
+                            synchronized (inLock) {
+                                procIn.close();
+                            }
                             break;
                         }
                     } else if (b == 0x1B) {
                         lastWasCr = false;
-                        consumeEscapeSequence(clientIn);
-                    } else if (b >= 0x20 || b == '\t') {
+                        String seq = readEscapeSequence(clientIn);
+                        if ("[A".equals(seq) || "OA".equals(seq)) {
+                            if (historyIdx > 0) {
+                                historyIdx--;
+                                replaceLineBuffer(lineBuf, history.get(historyIdx));
+                            }
+                        } else if ("[B".equals(seq) || "OB".equals(seq)) {
+                            if (historyIdx < history.size() - 1) {
+                                historyIdx++;
+                                replaceLineBuffer(lineBuf, history.get(historyIdx));
+                            } else if (historyIdx == history.size() - 1) {
+                                historyIdx = history.size();
+                                replaceLineBuffer(lineBuf, "");
+                            }
+                        }
+                    } else if (b == '\t') {
+                        lastWasCr = false;
+                        lineBuf.add((byte) ' ');
+                        writeToOut(' ');
+                    } else if (b >= 0x20) {
                         lastWasCr = false;
                         lineBuf.add((byte) b);
                         writeToOut(b);
@@ -686,10 +990,65 @@ public class EmbeddedSshSftpServer {
             } catch (IOException ignored) {
             } finally {
                 try {
-                    procIn.close();
+                    synchronized (inLock) {
+                        procIn.close();
+                    }
                 } catch (IOException ignored) {
                 }
             }
+        }
+
+        private int recordAndFlushLine(List<Byte> lineBuf, List<String> history, OutputStream procIn)
+                throws IOException {
+            byte[] rawBytes = toByteArray(lineBuf);
+            String cmdStr = new String(rawBytes, StandardCharsets.UTF_8);
+            if (!cmdStr.trim().isEmpty()) {
+                if (history.isEmpty() || !history.get(history.size() - 1).equals(cmdStr)) {
+                    history.add(cmdStr);
+                    if (history.size() > 100) {
+                        history.remove(0);
+                    }
+                }
+            }
+            flushLineToProcess(lineBuf, procIn);
+            return history.size();
+        }
+
+        private void replaceLineBuffer(List<Byte> lineBuf, String nextText) throws IOException {
+            int visibleChars = countUtf8Chars(lineBuf);
+            lineBuf.clear();
+            ByteArrayOutputStream outSeq = new ByteArrayOutputStream(visibleChars * 3 + nextText.length() + 4);
+            for (int i = 0; i < visibleChars; i++) {
+                outSeq.write('\b');
+                outSeq.write(' ');
+                outSeq.write('\b');
+            }
+            byte[] nextBytes = nextText.getBytes(StandardCharsets.UTF_8);
+            for (byte nb : nextBytes) {
+                lineBuf.add(nb);
+            }
+            outSeq.write(nextBytes);
+            if (outSeq.size() > 0) {
+                writeToOut(outSeq.toByteArray());
+            }
+        }
+
+        private static int countUtf8Chars(List<Byte> bytes) {
+            int count = 0;
+            for (byte b : bytes) {
+                if ((b & 0xC0) != 0x80) {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        private static byte[] toByteArray(List<Byte> bytes) {
+            byte[] arr = new byte[bytes.size()];
+            for (int i = 0; i < bytes.size(); i++) {
+                arr[i] = bytes.get(i);
+            }
+            return arr;
         }
 
         private void flushLineToProcess(List<Byte> lineBuf, OutputStream procIn)
@@ -701,23 +1060,125 @@ public class EmbeddedSshSftpServer {
             }
             data[lineBuf.size()] = '\n';
             lineBuf.clear();
-            procIn.write(data);
-            procIn.flush();
+            long now = System.currentTimeMillis();
+            if (this.enableJavaPrompt) {
+                synchronized (promptLock) {
+                    this.lastSubmitTimeMs = now;
+                    this.lastOutByteTimeMs = now;
+                    this.sawOutputSinceSubmit = false;
+                    this.lastOutEndedWithNewline = true;
+                    this.awaitingPrompt = true;
+                    promptLock.notifyAll();
+                }
+            }
+            synchronized (inLock) {
+                procIn.write(data);
+                procIn.flush();
+            }
         }
 
-        private static void consumeEscapeSequence(InputStream in) throws IOException {
+        private static Path resolveRealOrNormalizedPath(Path path) {
+            if (path == null) {
+                return null;
+            }
+            try {
+                return path.toRealPath();
+            } catch (Exception ignored) {
+                return path.toAbsolutePath().normalize();
+            }
+        }
+
+        private String formatFallbackPrompt(Process p) {
+            return promptUser + "@" + promptHost + ":" + resolveFallbackCwd(p) + promptSymbol + " ";
+        }
+
+        private String resolveFallbackCwd(Process p) {
+            if (p == null || !p.isAlive() || isWindowsHost()) {
+                return "~";
+            }
+            try {
+                ProcessHandle root = p.toHandle();
+                ProcessHandle shellHandle = root;
+                String rootCmd = root.info().command().orElse("");
+                int slash = Math.max(rootCmd.lastIndexOf('/'), rootCmd.lastIndexOf('\\'));
+                String rootBase = (slash >= 0 ? rootCmd.substring(slash + 1) : rootCmd).toLowerCase(Locale.ROOT);
+                if (rootBase.contains("proot")) {
+                    for (ProcessHandle ch : root.children().collect(Collectors.toList())) {
+                        if (isShellCommandName(ch)) {
+                            shellHandle = ch;
+                            break;
+                        }
+                    }
+                }
+                Path procCwdLink = Paths.get("/proc/" + shellHandle.pid() + "/cwd");
+                if (!Files.isSymbolicLink(procCwdLink)) {
+                    return "~";
+                }
+                Path cwd = resolveRealOrNormalizedPath(Files.readSymbolicLink(procCwdLink));
+                if (cwd == null) {
+                    return "~";
+                }
+                // Kiểm tra rootfs trước vì rootfs thường nằm bên trong thư mục MJT Box (workspaceRealPath)
+                if (rootfsRealPath != null && cwd.startsWith(rootfsRealPath)) {
+                    String rel = rootfsRealPath.relativize(cwd).toString().replace('\\', '/');
+                    return rel.isEmpty() ? "/" : "/" + rel;
+                }
+                if (workspaceRealPath != null && cwd.startsWith(workspaceRealPath)) {
+                    String rel = workspaceRealPath.relativize(cwd).toString().replace('\\', '/');
+                    return rel.isEmpty() ? "~" : "~/" + rel;
+                }
+                return cwd.toString().replace('\\', '/');
+            } catch (Exception ignored) {
+                return "~";
+            }
+        }
+
+        private static String readEscapeSequence(InputStream in) throws IOException {
+            int waited = 0;
+            while (in.available() <= 0 && waited < 35) {
+                try {
+                    Thread.sleep(5);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return "";
+                }
+                waited += 5;
+            }
             if (in.available() <= 0) {
-                return;
+                return "";
             }
             int next = in.read();
+            if (next < 0) {
+                return "";
+            }
+            StringBuilder seq = new StringBuilder();
+            seq.append((char) next);
             if (next == '[' || next == 'O') {
-                while (in.available() > 0) {
+                for (int step = 0; step < 16; step++) {
+                    int w = 0;
+                    while (in.available() <= 0 && w < 20) {
+                        try {
+                            Thread.sleep(5);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            return seq.toString();
+                        }
+                        w += 5;
+                    }
+                    if (in.available() <= 0) {
+                        break;
+                    }
                     int c = in.read();
-                    if (c < 0 || (c >= 0x40 && c <= 0x7E)) {
+                    if (c < 0) {
+                        break;
+                    }
+                    seq.append((char) c);
+                    if (c >= 0x40 && c <= 0x7E) {
                         break;
                     }
                 }
             }
+            return seq.toString();
         }
 
         @Override

@@ -54,7 +54,13 @@ public class ServiceConfigManager {
     }
 
     public static File resolveServerConfigFile() {
-        for (String candidate : new String[]{SERVER_CONFIG_FILE, "config/server", "config/server.properties"}) {
+        for (String candidate : new String[]{
+                SERVER_CONFIG_FILE,
+                "config/server.config",
+                "config/service.conf",
+                "config/server",
+                "config/server.properties"
+        }) {
             File f = MjtPaths.resolve(candidate);
             if (f.isFile()) {
                 return f;
@@ -174,6 +180,12 @@ public class ServiceConfigManager {
         String globalIp = getString(props, "127.0.0.1", "ip", "bind-ip", "host");
         String ip = getString(props, globalIp,
                 p + "-ip", p + "-bind-ip", p + "-host");
+        String globalDisplayHost = getString(props, "",
+                "hostname", "host-name", "display-host", "server-name", "domain");
+        String displayHost = getString(props, globalDisplayHost,
+                p + "-hostname", p + "-host-name", p + "-display-host", p + "-server-name", p + "-domain");
+        String promptSymbol = getString(props, "auto",
+                p + "-prompt-symbol", "prompt-symbol");
 
         String portRaw = getString(props, "auto",
                 p + "-port", p + "-listen-port");
@@ -200,7 +212,8 @@ public class ServiceConfigManager {
         return new ServiceConfig(
                 type, enabled, smartPlexRoute, username, password, ip,
                 portRaw, explicitPort, maxSessions, rootDir, readOnly, shellMode,
-                authorizedKeysFile, passivePorts, passiveExternalAddress, allowAnonymous);
+                authorizedKeysFile, passivePorts, passiveExternalAddress, allowAnonymous,
+                displayHost, promptSymbol);
     }
 
     private static boolean tryMigrateLegacyServiceDir(File targetServerFile) {
@@ -346,6 +359,8 @@ public class ServiceConfigManager {
                 + "smart-multiplexer-route=" + smartPlexRoute + "\n\n"
                 + "# Địa chỉ bind nội bộ mặc định (luôn là 127.0.0.1; chỉ đổi nếu muốn mở trực tiếp ra ngoài)\n"
                 + "ip=" + ip + "\n\n"
+                + "# Địa chỉ chữ / tên máy chủ hiển thị trên dấu nhắc SSH (để trống = dùng địa chỉ số ip ở trên)\n"
+                + "hostname=\n\n"
                 + "# Số phiên đăng nhập đồng thời tối đa (0 = không giới hạn nhiều session)\n"
                 + "max-sessions=" + maxSessions + "\n\n"
                 + "# ------------------------------------------\n"
@@ -360,6 +375,7 @@ public class ServiceConfigManager {
                 + "# Ghi đè riêng cho SSH nếu cần (để trống = dùng cấu hình chung ở trên)\n"
                 + "ssh-smart-multiplexer-route=" + sshRouteOverride + "\n"
                 + "ssh-ip=" + sshIpOverride + "\n"
+                + "ssh-hostname=\n"
                 + "ssh-authorized-keys-file=" + sshAuthKeys + "\n\n"
                 + "# ------------------------------------------\n"
                 + "# 2. TÀI KHOẢN & TÙY CHỌN SFTP\n"
