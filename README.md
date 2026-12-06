@@ -5,45 +5,11 @@
 [![Mode](https://img.shields.io/badge/mode-Standalone%20%7C%20Paper%20Plugin-success.svg)](#cài-đặt-và-khởi-chạy)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 
-> **Multi-Protocol Java Tunnel, Built-in SSH/SFTP/FTP & Rootless Linux Sandbox** — đóng gói gọn trong một tệp JAR duy nhất cho cả **Standalone CLI** và **Minecraft Server Plugin** (Bukkit / SpigotMC / Paper / Purpur).
-
-MJT Box biến một runtime Java thông thường hoặc máy chủ Minecraft thành môi trường Linux không cần quyền `root` (thông qua **PRoot**), đi kèm **SSH / SFTP / FTP tích hợp sẵn** và **Smart Port Multiplexer v4** cho phép gộp nhiều giao thức TCP/UDP trên cùng một cổng duy nhất.
+MJT Core là nền tảng điều phối (Orchestrator) viết hoàn toàn bằng Java 11+ (0 Maven dependencies bên ngoài), cho phép chạy **độc lập (Standalone)** hoặc nhúng trực tiếp như một **Plugin của Minecraft Buttket / Paper / Spigot / Purpur **.
 
 ---
-
-## Mục lục
-
-- [Tính năng chính](#tính-năng-chính)
-- [Yêu cầu hệ thống](#yêu-cầu-hệ-thống)
-- [Cài đặt và Khởi chạy](#cài-đặt-và-khởi-chạy)
-- [Kết nối SSH và FileZilla](#kết-nối-ssh-và-filezilla)
-- [Cấu hình](#cấu-hình)
-- [Cấu trúc thư mục vận hành](#cấu-trúc-thư-mục-vận-hành)
-- [Lệnh quản trị Plugin](#lệnh-quản-trị-plugin)
-- [Tài liệu liên quan](#tài-liệu-liên-quan)
-- [Ghi nhận và Giấy phép](#ghi-nhận-và-giấy-phép)
-
----
-
-## Tính năng chính
-
-- **Dual-Mode Single JAR (`mjt-box_0.2.0.jar`)**
-  - **Standalone**: chạy trực tiếp qua `java -jar` hoặc `./start.sh` (tự cài Temurin JRE 21 vào `.mjt-box/jre/` nếu hệ thống chưa có Java).
-  - **Minecraft Plugin (`MJTBox`)**: tương thích **Bukkit / CraftBukkit / SpigotMC / Paper / Purpur** (không hỗ trợ Folia). Tự động tránh trùng `server-port` của Minecraft và cô lập dependency bên trong shaded JAR.
-- **Rootless Linux Sandbox (PRoot)**
-  - Tự tải nhị phân PRoot phù hợp CPU (`x86_64`, `aarch64`, `armv7`, `armhf`, `x86`) và cấp phát hệ điều hành (`alpine-3.24`, `ubuntu-22.04`, `debian-bullseye`) với kiểm tra toàn vẹn và tự phục hồi khi giải nén lỗi.
-  - Hỗ trợ `startup-commands.sh` chạy tự động khi khởi động và yêu cầu xác nhận Có/Không khi dùng `mjt-restart` hoặc `/mjt restart`.
-- **Built-in SSH / SFTP / FTP Server (Zero Manual Setup)**
-  - Nhúng sẵn **Apache MINA SSHD** (SSH + SFTP) và **Apache FtpServer** (FTP) ngay trong JAR — không cần tự cài `openssh-server` hay mở thêm port thủ công bên trong Linux.
-  - Thống nhất **1 cặp `username` / `password` duy nhất** trong `config/service.conf` cho cả SSH, SFTP và FTP; hỗ trợ đa phiên đồng thời (`max-sessions=0`) và Hot-Reload sau mỗi `3` giây.
-  - Tự động cấp phát PTY đa tầng (`guest-python3` → `host-python3` → `script` → `pipe` fallback), hỗ trợ ngắt lệnh `Ctrl+C`, lịch sử mũi tên Lên/Xuống và dấu nhắc mặc định `<user>@mjt-box:~$` ngay tại thư mục khởi chạy (`/workspace`).
-- **Smart Port Multiplexer v4 (TCP + UDP 1 cổng)**
-  - Tự nhận diện lưu lượng theo 3 tầng:
-    1. **Tầng 1**: SSH / SFTP (`SSH-2.0-`) và FTP (`config/service.conf`).
-    2. **Tầng 2**: HTTP/Web định tuyến theo path dài nhất / nhóm / fallback (`config/network.json`).
-    3. **Tầng 3**: Minecraft Java, Minecraft Bedrock (RakNet + `NetherNet` SDP ICE) và các dịch vụ TCP/UDP khác với Round-Robin và Mini AI Q-Score.
-
----
+## Yêu cầu
+- Java phiên bản từ 17 trở lên (tối thiểu là 11 nhưng có thể lỗi)
 
 ## Yêu cầu hệ thống
 
@@ -68,6 +34,8 @@ Tệp JAR hoàn chỉnh duy nhất được xuất tại:
 ```text
 target/mjt-box_0.2.0.jar
 ```
+Sản phẩm sau khi build:
+- `target/server.jar`: dùng cho cả Standalone (`java -jar server.jar`) và Paper Plugin (`plugins/server.jar`).
 
 ### 2. Chạy ở chế độ Standalone
 
@@ -77,20 +45,17 @@ target/mjt-box_0.2.0.jar
 chmod +x start.sh
 ./start.sh nogui
 ```
+Các tệp cấu hình tự sinh tại thư mục chạy: `mjt.conf`, `network-config.json`, `startup-commands.sh`.
 
-**Hoặc chạy trực tiếp bằng Java (Windows / Linux / macOS):**
-
-```bash
-java -jar mjt-box_0.2.0.jar nogui
-```
-
-Lần đầu khởi chạy, MJT Box tự sinh đầy đủ `mjt.conf`, `startup-commands.sh`, `config/service.conf`, `config/network.json` và thư mục runtime `.mjt-box/`.
-
-### 3. Cài đặt làm Plugin Minecraft (Paper / Purpur / Spigot / Bukkit)
-
-1. Chép `target/mjt-box_0.2.0.jar` vào thư mục `plugins/` của server Minecraft.
-2. Khởi động server — thư mục dữ liệu plugin nằm tại `plugins/MJTBox/` (hoặc `plugins/data/patchbukkit/paper-runtime/plugins/MJTBox/` trên PatchBukkit).
-3. Nếu Smart Multiplexer trùng `server-port` trong `server.properties`, MJT Box sẽ tự dời cổng Multiplexer để không xung đột với server game.
+### 3. Chế độ Minecraft Paper Plugin
+1. Chép `target/server.jar` vào `plugins/` và khởi động server.
+2. Thư mục dữ liệu plugin nằm tại `plugins/MJTCore/` (trên PatchBukkit nằm tại `plugins/data/patchbukkit/paper-runtime/plugins/MJTCore/`).
+3. Các lệnh quản trị (quyền `mjt.admin`, mặc định OP):
+   - `/mjt status` — xem trạng thái mạng ảo, PRoot và đường dẫn `startup-commands.sh`
+   - `/mjt setup [ubuntu-22.04|alpine-3.24|debian-bullseye]` — tải và khởi tạo PRoot Linux
+   - `/mjt exec <lệnh>` / `/mjt log [số dòng]` — chạy lệnh shell và xem log PRoot
+   - `/mjt restart` → `/mjt confirm` hoặc `/mjt cancel` — xác nhận Có/Không trước khi khởi động lại PRoot
+   - `/mjt reload` / `/mjt stop-os` — nạp lại cấu hình / dừng container PRoot
 
 ---
 
