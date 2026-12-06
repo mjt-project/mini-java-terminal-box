@@ -10,6 +10,8 @@ import com.mjt.box.network.NetworkConfig;
 import com.mjt.box.network.VirtualNetworkManager;
 import com.mjt.box.registry.DistroManager;
 import com.mjt.box.registry.DistroManifest;
+import com.mjt.box.service.ServiceConfigManager;
+import com.mjt.box.service.ServiceManager;
 import com.mjt.box.ui.OutputLogger;
 
 import org.bukkit.Server;
@@ -37,6 +39,7 @@ public class MjtPaperPlugin extends JavaPlugin {
     private static final long RESTART_CONFIRM_TTL_MS = 60_000L;
 
     private VirtualNetworkManager networkManager;
+    private ServiceManager serviceManager;
     private NetworkConfig networkConfig;
     private ProotOrchestrator orchestrator;
     private Thread containerThread;
@@ -52,6 +55,8 @@ public class MjtPaperPlugin extends JavaPlugin {
         }
         initPathsAndLogger();
         ConfigManager.loadConfig();
+        ServiceConfigManager.ensureConfigLayout();
+        NetworkConfig.ensureConfigFile();
         StartupScriptManager.ensureStartupFile();
         OutputLogger.info("MJTBox v" + DistroManager.getMjtBoxVersion()
                 + " đã nạp cấu hình tại: " + MjtPaths.getBaseDir().getAbsolutePath());
@@ -66,6 +71,8 @@ public class MjtPaperPlugin extends JavaPlugin {
         this.shuttingDown = false;
         initPathsAndLogger();
         ConfigManager.loadConfig();
+        ServiceConfigManager.ensureConfigLayout();
+        NetworkConfig.ensureConfigFile();
         HardwareProber.verifyHostEnvironment();
         StartupScriptManager.ensureStartupFile();
 
@@ -75,6 +82,7 @@ public class MjtPaperPlugin extends JavaPlugin {
             mjtCmd.setTabCompleter(this);
         }
 
+        startBuiltInServices();
         startVirtualNetwork();
         maybeAutoStartContainer();
     }
@@ -97,6 +105,10 @@ public class MjtPaperPlugin extends JavaPlugin {
         if (networkManager != null) {
             networkManager.stop();
             networkManager = null;
+        }
+        if (serviceManager != null) {
+            serviceManager.stop();
+            serviceManager = null;
         }
 
         OutputLogger.setLogSink(null);
@@ -237,13 +249,20 @@ public class MjtPaperPlugin extends JavaPlugin {
         }
     }
 
+    private void startBuiltInServices() {
+        if (serviceManager == null) {
+            serviceManager = new ServiceManager();
+        }
+        serviceManager.start();
+    }
+
     private void startVirtualNetwork() {
         if (networkManager != null && networkManager.isStarted()) {
             networkManager.stop();
         }
         this.networkConfig = NetworkConfig.load();
         protectPaperServerPort(this.networkConfig);
-        this.networkManager = new VirtualNetworkManager(this.networkConfig);
+        this.networkManager = new VirtualNetworkManager(this.networkConfig, this.serviceManager);
         this.networkManager.start();
     }
 
@@ -260,7 +279,7 @@ public class MjtPaperPlugin extends JavaPlugin {
             OutputLogger.warning("Phát hiện Paper sử dụng cổng server-port=" + paperPort
                     + ". MJT tự động chuyển SmartMultiplexer sang cổng " + safePort
                     + " để tránh xung đột với Paper (có thể đổi trong "
-                    + MjtPaths.resolve("network-config.json").getPath() + ").");
+                    + NetworkConfig.getConfigFilePath() + ").");
         }
 
         if (cfg.isMinecraftRouterEnabled() && cfg.getMinecraftRouterPort() == paperPort) {
@@ -424,9 +443,14 @@ public class MjtPaperPlugin extends JavaPlugin {
     private void reloadPluginRuntime(CommandSender sender) {
         ConfigManager.loadConfig();
         StartupScriptManager.normalizeAndRead();
+        if (serviceManager != null) {
+            serviceManager.reload();
+        } else {
+            startBuiltInServices();
+        }
         startVirtualNetwork();
         sender.sendMessage("[MJT] Đã nạp lại mjt.conf, " + StartupScriptManager.STARTUP_FILE
-                + " và network-config.json (Mux port="
+                + ", config/service/ và " + NetworkConfig.CONFIG_FILE + " (Mux port="
                 + (networkManager != null ? networkManager.getActiveMultiplexerPort() : -1) + ").");
     }
 
@@ -445,6 +469,9 @@ public class MjtPaperPlugin extends JavaPlugin {
                 + " (" + startupLines + " dòng lệnh)");
         sender.sendMessage("- Mạng ảo MJT: " + (netStarted ? "Đang chạy" : "Tắt")
                 + (muxPort > 0 ? " (Mux TCP:" + muxPort + (udpActive ? " + UDP" : "") + ")" : ""));
+        if (serviceManager != null) {
+            sender.sendMessage("- Dịch vụ tích hợp: " + String.join(" | ", serviceManager.getStatusSummaries()));
+        }
         sender.sendMessage("- PRoot Linux: " + (prootAlive ? "Đang chạy (" + activeRootfs + ")" : "Không hoạt động"));
     }
 

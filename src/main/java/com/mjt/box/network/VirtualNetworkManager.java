@@ -2,13 +2,17 @@ package com.mjt.box.network;
 
 import com.mjt.box.network.multiplexer.MiniAiEngine;
 import com.mjt.box.network.multiplexer.SmartMultiplexer;
+import com.mjt.box.service.ServiceConfigManager;
+import com.mjt.box.service.ServiceManager;
 import com.mjt.box.ui.ConsoleColors;
 import com.mjt.box.ui.OutputLogger;
 
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Bộ quản lý mạng ảo MJT v4 (MJT Virtual Network Manager).
@@ -25,6 +29,7 @@ import java.util.List;
 public class VirtualNetworkManager {
 
     private NetworkConfig config;
+    private final ServiceManager serviceManager;
     private MiniAiEngine miniAi;
     private SmartMultiplexer smartMultiplexer;
     private final List<TcpForwarder> tcpForwarders = new ArrayList<>();
@@ -36,12 +41,20 @@ public class VirtualNetworkManager {
     private volatile boolean hotReloadRunning = false;
 
     public VirtualNetworkManager(NetworkConfig config) {
+        this(config, null);
+    }
+
+    public VirtualNetworkManager(NetworkConfig config, ServiceManager serviceManager) {
         this.config = config;
+        this.serviceManager = serviceManager;
     }
 
     public void start() {
+        syncShellServices(this.config);
+
         if (!config.isEnabled()) {
-            OutputLogger.info("Mạng ảo MJT bị vô hiệu hóa (enabled=false trong network-config.json). Bỏ qua.");
+            OutputLogger.info("Mạng ảo MJT bị vô hiệu hóa (enabled=false trong "
+                    + NetworkConfig.CONFIG_FILE + "). Bỏ qua.");
             return;
         }
 
@@ -192,6 +205,23 @@ public class VirtualNetworkManager {
         }
     }
 
+    private void syncShellServices(NetworkConfig targetConfig) {
+        if (targetConfig == null || serviceManager == null) {
+            return;
+        }
+        List<ServiceEndpoint> merged = new ArrayList<>(serviceManager.getSmartMuxShellEndpoints());
+        Set<String> seenKeys = new LinkedHashSet<>();
+        for (ServiceEndpoint ep : merged) {
+            seenKeys.add(ep.getTargetKey());
+        }
+        for (ServiceEndpoint legacy : targetConfig.getShellServices()) {
+            if (seenKeys.add(legacy.getTargetKey())) {
+                merged.add(legacy);
+            }
+        }
+        targetConfig.setShellServices(merged);
+    }
+
     private void startHotReload() {
         final File configFile = new File(NetworkConfig.getConfigFilePath());
         if (!configFile.exists()) return;
@@ -201,9 +231,10 @@ public class VirtualNetworkManager {
         this.hotReloadThread = new Thread(() -> {
             long lastModified = configFile.lastModified();
             long lastSize = configFile.length();
+            String lastServiceFp = ServiceConfigManager.computeFingerprint();
 
-            OutputLogger.info("Hot-Reload: Đang theo dõi " + configFile.getName()
-                + " (cập nhật tự động mỗi 3 giây)");
+            OutputLogger.info("Hot-Reload: Đang theo dõi " + NetworkConfig.CONFIG_FILE
+                + " và config/service/ (cập nhật tự động mỗi 3 giây)");
 
             while (hotReloadRunning) {
                 try {
@@ -214,10 +245,15 @@ public class VirtualNetworkManager {
 
                 long currentModified = configFile.lastModified();
                 long currentSize = configFile.length();
+                String currentServiceFp = ServiceConfigManager.computeFingerprint();
 
-                if (currentModified != lastModified || currentSize != lastSize) {
+                boolean netChanged = (currentModified != lastModified || currentSize != lastSize);
+                boolean svcChanged = !currentServiceFp.equals(lastServiceFp);
+
+                if (netChanged || svcChanged) {
                     lastModified = currentModified;
                     lastSize = currentSize;
+                    lastServiceFp = currentServiceFp;
 
                     try {
                         Thread.sleep(500);
@@ -225,6 +261,9 @@ public class VirtualNetworkManager {
                         break;
                     }
 
+                    if (svcChanged && serviceManager != null) {
+                        serviceManager.reloadIfChanged();
+                    }
                     reloadConfig();
                 }
             }
@@ -237,6 +276,7 @@ public class VirtualNetworkManager {
     private void reloadConfig() {
         try {
             NetworkConfig newConfig = NetworkConfig.load();
+            syncShellServices(newConfig);
 
             if (miniAi != null) {
                 miniAi.updateConfig(

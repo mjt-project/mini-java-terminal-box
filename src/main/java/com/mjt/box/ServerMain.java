@@ -19,6 +19,8 @@ import com.mjt.box.network.NetworkConfig;
 import com.mjt.box.network.VirtualNetworkManager;
 import com.mjt.box.provision.DistroProvisioner;
 import com.mjt.box.registry.DistroManager;
+import com.mjt.box.service.ServiceConfigManager;
+import com.mjt.box.service.ServiceManager;
 import com.mjt.box.ui.ConsoleMenu;
 import com.mjt.box.ui.OutputLogger;
 
@@ -38,6 +40,8 @@ public class ServerMain {
         System.out.println("   Phiên bản hiện tại của MJT Box: " + DistroManager.getMjtBoxVersion());
         System.out.println("\n==================================================");
         ConfigManager.loadConfig();
+        ServiceConfigManager.ensureConfigLayout();
+        NetworkConfig.ensureConfigFile();
         HardwareProber.verifyHostEnvironment();
         File startupFile = StartupScriptManager.ensureStartupFile();
         System.out.println("[*] Tệp lệnh khởi động: " + startupFile.getPath());
@@ -56,42 +60,48 @@ public class ServerMain {
             String targetShell = env[1];
 
             // ==========================================
-            // KHỞI ĐỘNG MẠNG ẢO MJT (Virtual Network Manager)
+            // KHỞI ĐỘNG DỊCH VỤ TÍCH HỢP (SSH / SFTP / FTP) & MẠNG ẢO MJT
             // ==========================================
+            ServiceManager serviceManager = new ServiceManager();
+            serviceManager.start();
+
             NetworkConfig netConfig = NetworkConfig.load();
-            VirtualNetworkManager networkManager = new VirtualNetworkManager(netConfig);
+            VirtualNetworkManager networkManager = new VirtualNetworkManager(netConfig, serviceManager);
             networkManager.start();
 
             // ==========================================
             // CHUYỂN GIAO QUYỀN LỰC CHO TẦNG ENGINE (+ XÁC NHẬN RESTART)
             // ==========================================
             ProotOrchestrator engine = new ProotOrchestrator();
-            boolean keepRunning = true;
-            while (keepRunning) {
-                System.out.println("[+] Đang đoạt quyền luồng I/O trực tiếp...\n");
-                engine.bootEnvironment(targetRootfs, targetShell);
+            try {
+                boolean keepRunning = true;
+                while (keepRunning) {
+                    System.out.println("[+] Đang đoạt quyền luồng I/O trực tiếp...\n");
+                    engine.bootEnvironment(targetRootfs, targetShell);
 
-                boolean requestedByCmd = StartupScriptManager.consumeRestartMarker();
-                if (requestedByCmd) {
-                    OutputLogger.info("Nhận được yêu cầu chạy lại '" + StartupScriptManager.STARTUP_FILE
-                            + "' từ lệnh 'mjt-restart'.");
-                } else {
-                    OutputLogger.info("Phiên làm việc PRoot vừa kết thúc.");
-                }
+                    boolean requestedByCmd = StartupScriptManager.consumeRestartMarker();
+                    if (requestedByCmd) {
+                        OutputLogger.info("Nhận được yêu cầu chạy lại '" + StartupScriptManager.STARTUP_FILE
+                                + "' từ lệnh 'mjt-restart'.");
+                    } else {
+                        OutputLogger.info("Phiên làm việc PRoot vừa kết thúc.");
+                    }
 
-                if (askRestartConfirmation(System.in, System.out)) {
-                    OutputLogger.info("Đã xác nhận! Đang nạp lại cấu hình và khởi động lại PRoot...");
-                    ConfigManager.loadConfig();
-                    StartupScriptManager.normalizeAndRead();
-                } else {
-                    keepRunning = false;
+                    if (askRestartConfirmation(System.in, System.out)) {
+                        OutputLogger.info("Đã xác nhận! Đang nạp lại cấu hình và khởi động lại PRoot...");
+                        ConfigManager.loadConfig();
+                        StartupScriptManager.normalizeAndRead();
+                    } else {
+                        keepRunning = false;
+                    }
                 }
+            } finally {
+                // ==========================================
+                // DỌN DẸP: Dừng mạng ảo và dịch vụ tích hợp khi thoát
+                // ==========================================
+                networkManager.stop();
+                serviceManager.stop();
             }
-
-            // ==========================================
-            // DỌN DẸP: Dừng mạng ảo khi người dùng chọn thoát
-            // ==========================================
-            networkManager.stop();
 
         } catch (Exception e) {
             System.err.println("\n[MJT-Fatal] Lỗi hệ thống nghiêm trọng: " + e.getMessage());

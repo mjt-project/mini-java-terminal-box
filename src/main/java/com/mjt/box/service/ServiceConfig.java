@@ -1,0 +1,103 @@
+package com.mjt.box.service;
+
+import java.util.Locale;
+import java.util.Objects;
+
+/**
+ * Cấu hình cho một dịch vụ tích hợp (SSH / SFTP / FTP) trong thư mục config/service/.
+ */
+public class ServiceConfig {
+
+    private final ServiceType type;
+    private final boolean enabled;
+    private final boolean smartPlexRoute;
+    private final String username;
+    private final String password;
+    private final String ip;
+    private final String portRaw;
+    private final int explicitPort;
+    private final String rootDir;
+    private final boolean readOnly;
+    private final String shellMode;
+    private final String authorizedKeysFile;
+    private final String passivePorts;
+    private final String passiveExternalAddress;
+    private final boolean allowAnonymous;
+
+    public ServiceConfig(ServiceType type, boolean enabled, boolean smartPlexRoute,
+                         String username, String password, String ip,
+                         String portRaw, int explicitPort,
+                         String rootDir, boolean readOnly, String shellMode,
+                         String authorizedKeysFile, String passivePorts,
+                         String passiveExternalAddress, boolean allowAnonymous) {
+        this.type = Objects.requireNonNull(type, "type");
+        this.enabled = enabled;
+        this.smartPlexRoute = smartPlexRoute;
+        this.username = username != null ? username.trim() : "";
+        this.password = password != null ? password : "";
+        String normIp = ip != null ? ip.trim() : "";
+        this.ip = (normIp.isEmpty() || "auto".equalsIgnoreCase(normIp)) ? "127.0.0.1" : normIp;
+        this.portRaw = (portRaw == null || portRaw.trim().isEmpty()) ? "auto" : portRaw.trim();
+        this.explicitPort = explicitPort;
+        String normRoot = rootDir != null ? rootDir.trim() : "";
+        this.rootDir = normRoot.isEmpty() ? "auto" : normRoot;
+        this.readOnly = readOnly;
+        String normShell = shellMode != null ? shellMode.trim().toLowerCase(Locale.ROOT) : "auto";
+        this.shellMode = normShell.isEmpty() ? "auto" : normShell;
+        this.authorizedKeysFile = authorizedKeysFile != null ? authorizedKeysFile.trim() : "";
+        String normPassive = passivePorts != null ? passivePorts.trim() : "auto";
+        this.passivePorts = normPassive.isEmpty() ? "auto" : normPassive;
+        this.passiveExternalAddress = passiveExternalAddress != null ? passiveExternalAddress.trim() : "";
+        this.allowAnonymous = allowAnonymous;
+    }
+
+    public ServiceType getType() { return type; }
+    public boolean isEnabled() { return enabled; }
+    public boolean isSmartPlexRoute() { return smartPlexRoute; }
+    public String getUsername() { return username; }
+    public String getPassword() { return password; }
+    public String getIp() { return ip; }
+    public String getPortRaw() { return portRaw; }
+    public int getExplicitPort() { return explicitPort; }
+    public boolean isPortAuto() { return explicitPort <= 0; }
+    public String getRootDir() { return rootDir; }
+    public boolean isReadOnly() { return readOnly; }
+    public String getShellMode() { return shellMode; }
+    public String getAuthorizedKeysFile() { return authorizedKeysFile; }
+    public String getPassivePorts() { return passivePorts; }
+    public String getPassiveExternalAddress() { return passiveExternalAddress; }
+    public boolean isAllowAnonymous() { return allowAnonymous; }
+
+    public boolean hasValidPasswordCredentials() {
+        return !username.isEmpty() && !password.isEmpty();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof ServiceConfig)) return false;
+        ServiceConfig that = (ServiceConfig) o;
+        return enabled == that.enabled
+                && smartPlexRoute == that.smartPlexRoute
+                && explicitPort == that.explicitPort
+                && readOnly == that.readOnly
+                && allowAnonymous == that.allowAnonymous
+                && type == that.type
+                && Objects.equals(username, that.username)
+                && Objects.equals(password, that.password)
+                && Objects.equals(ip, that.ip)
+                && Objects.equals(portRaw, that.portRaw)
+                && Objects.equals(rootDir, that.rootDir)
+                && Objects.equals(shellMode, that.shellMode)
+                && Objects.equals(authorizedKeysFile, that.authorizedKeysFile)
+                && Objects.equals(passivePorts, that.passivePorts)
+                && Objects.equals(passiveExternalAddress, that.passiveExternalAddress);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(type, enabled, smartPlexRoute, username, password, ip,
+                portRaw, explicitPort, rootDir, readOnly, shellMode,
+                authorizedKeysFile, passivePorts, passiveExternalAddress, allowAnonymous);
+    }
+}

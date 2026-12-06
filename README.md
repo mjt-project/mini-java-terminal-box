@@ -1,8 +1,8 @@
 # MJT Box — Release `v0.1.0`
 
-> Multi-Protocol Java Tunnel & Rootless Linux Sandbox — Zero-Dependency, Dual-Mode (Standalone + Bukkit / SpigotMC / Paper / Purpur Plugin).
+> Multi-Protocol Java Tunnel, Built-in SSH/SFTP/FTP & Rootless Linux Sandbox — Dual-Mode (Standalone + Bukkit / SpigotMC / Paper / Purpur Plugin).
 
-**MJT Box** là nền tảng điều phối hạ tầng gọn nhẹ viết hoàn toàn bằng Java 11+ (0 Maven dependencies bên ngoài), biến một runtime Java hoặc Minecraft Server (Bukkit / SpigotMC / Paper / Purpur) bất kỳ thành hộp môi trường đa năng gồm **Rootless Linux (PRoot)** và **Smart Port Multiplexer TCP/UDP**.
+**MJT Box** là nền tảng điều phối hạ tầng gọn nhẹ viết bằng Java 11+, biến một runtime Java hoặc Minecraft Server (Bukkit / SpigotMC / Paper / Purpur) bất kỳ thành hộp môi trường đa năng gồm **Rootless Linux (PRoot)**, **SSH / SFTP / FTP Server tích hợp sẵn (Apache MINA SSHD & FtpServer)** và **Smart Port Multiplexer TCP/UDP**.
 
 ---
 
@@ -16,8 +16,12 @@
 - **Startup Script & Xác nhận Restart**:
   - Hỗ trợ `startup-commands.sh` tự động chạy lúc khởi động mà vẫn giữ phiên shell Linux hoạt động.
   - Lệnh `mjt-restart` (Standalone/Container) và `/mjt restart` → `/mjt confirm` | `/mjt cancel` (Paper) luôn yêu cầu xác nhận Có/Không trước khi khởi động lại PRoot.
+- **Built-in SSH / SFTP / FTP Server (Chạy tự động, không cần cài thủ công trong Linux)**:
+  - Nhúng sẵn **Apache MINA SSHD** (SSH + SFTP) và **Apache FtpServer** (FTP) ngay trong `mjt-box_<version>.jar`.
+  - Tự động khởi tạo thư mục `config/` gồm `config/network-config.json` và `config/service/` (`ssh-config.conf`, `sftp-config.conf`, `ftp-config.conf`).
+  - Hỗ trợ `smart-multiplexer-route=true/false` để bật/tắt điều phối qua **Smart Multiplexer (SmartPlex)**, tài khoản/mật khẩu tự sinh an toàn, `ip=127.0.0.1` và `port=auto` (ưu tiên cổng chuẩn `22`/`21`, tự động fallback khi thiếu quyền `< 1024` hoặc bận cổng).
 - **Smart Port Multiplexer v4 & Mini AI**:
-  - Một cổng chung cho TCP + UDP: Tầng 1 (`service`: SSH/SFTP/FTP), Tầng 2 (`tcp.web_port`: path/group/auto), Tầng 3 (`Other` với Round-Robin + Mini AI Offline Q-Score), kèm hỗ trợ Minecraft Java & Bedrock (`RakNet` / `NetherNet` SDP ICE).
+  - Một cổng chung cho TCP + UDP: Tầng 1 (`config/service/`: SSH/SFTP/FTP), Tầng 2 (`tcp.web_port`: path/group/auto), Tầng 3 (`Other` với Round-Robin + Mini AI Offline Q-Score), kèm hỗ trợ Minecraft Java & Bedrock (`RakNet` / `NetherNet` SDP ICE).
 
 ---
 
@@ -36,7 +40,7 @@ java -jar mjt-box_0.1.0.jar nogui
 # Hoặc trên Linux (tự tải JRE nếu chưa cài Java):
 chmod +x start.sh && ./start.sh
 ```
-Các tệp cấu hình tự sinh tại thư mục chạy: `mjt.conf`, `network-config.json`, `startup-commands.sh`.
+Các tệp cấu hình tự sinh tại thư mục chạy: `mjt.conf`, `startup-commands.sh`, `config/network-config.json` và `config/service/` (`ssh-config.conf`, `sftp-config.conf`, `ftp-config.conf`).
 
 ### 3. Chế độ Minecraft Plugin — Bukkit / SpigotMC / Paper / Purpur (`MJTBox`)
 1. Chép `target/mjt-box_0.1.0.jar` vào `plugins/` và khởi động server.

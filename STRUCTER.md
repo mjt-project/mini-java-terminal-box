@@ -44,7 +44,7 @@ mjt-box/
                 │
                 ├── network/                 # TẦNG 6: MẠNG ẢO (Virtual Network Manager)
                 │   ├── VirtualNetworkManager.java # Bộ điều phối mạng ảo tổng
-                │   ├── NetworkConfig.java   # Đọc/ghi cấu hình mạng (service, tcp, udp, ai_assistant)
+                │   ├── NetworkConfig.java   # Đọc/ghi cấu hình mạng tại config/network-config.json
                 │   ├── SimpleJsonParser.java # Bộ phân tích JSON đệ quy thuần Java (Zero-Dependency)
                 │   ├── ServiceEndpoint.java # Mô hình điểm đích dịch vụ (ip, port/auto, path, group, type)
                 │   ├── PortMapping.java     # Lớp dữ liệu ánh xạ cổng ảo
@@ -56,9 +56,17 @@ mjt-box/
                 │       ├── SmartMultiplexer.java # Xác minh chủ động 3 tầng + luồng UDP tích hợp
                 │       ├── NetherNetHelper.java  # Ánh xạ SDP ICE & cổng UDP động cho MCPE Bedrock
                 │       ├── MiniAiEngine.java     # AI mini offline/online phân loại & Q-Score cho Other
-                │       ├── ProtocolSniffer.java  # Nhận diện & xác minh HTTP, Minecraft, SSH, TLS
+                │       ├── ProtocolSniffer.java  # Nhận diện & xác minh HTTP, Minecraft, SSH, FTP, TLS
                 │       ├── MultiplexRule.java    # Quy tắc định tuyến theo giao thức/host/path
                 │       └── ProtocolType.java     # Định danh loại giao thức
                 │
-                └── engine/                  # TẦNG 7: LÕI THAO TÚNG LUỒNG (IPC)
-                    └── ProotOrchestrator.java # Chạy PRoot tương tác/không tương tác + startup-commands.sh
+                ├── service/                 # TẦNG 7: DỊCH VỤ TÍCH HỢP (SSH / SFTP / FTP)
+                │   ├── ServiceType.java     # Định danh SSH, SFTP, FTP và cổng tiêu chuẩn/dự phòng
+                │   ├── ServiceConfig.java   # Mô hình cấu hình dịch vụ (enabled, smartplex route, auth, ip, port)
+                │   ├── ServiceConfigManager.java # Tự tạo & nạp config/service/{ssh,sftp,ftp}-config.conf
+                │   ├── EmbeddedSshSftpServer.java # Máy chủ SSH + SFTP (Apache MINA SSHD)
+                │   ├── EmbeddedFtpServer.java     # Máy chủ FTP (Apache FtpServer)
+                │   └── ServiceManager.java  # Điều phối khởi chạy, hot-reload & liên kết SmartMultiplexer
+                │
+                └── engine/                  # TẦNG 8: LÕI THAO TÚNG LUỒNG (IPC)
+                    └── ProotOrchestrator.java # Chạy PRoot tương tác/không tương tác + cầu nối SSH shell

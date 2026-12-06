@@ -15,20 +15,21 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Quản lý cấu hình mạng ảo MJT v4.
+ * Quản lý cấu hình mạng ảo MJT v4 tại config/network-config.json.
  *
  * Cấu trúc phân tầng rõ ràng:
  *   - smart_multiplexer: Cổng lắng nghe chung (TCP + UDP) & timeout kiểm tra
- *   - service: Tầng 1 — ssh, sftp, ftp (có ip + listen_port riêng)
  *   - ai_assistant: Mini AI Offline (100% miễn phí) + Online fallback tùy chọn
  *   - tcp: Tầng 2 (web_port với web_main/group/group_member/path/auto) + Tầng 3 (minecraft_pc, minecraft_pe, ...)
  *   - udp: Dịch vụ UDP (web_port QUIC, minecraft_pe 19132, ...) chạy song song trên cổng Multiplexer
  *
- * Vẫn giữ tương thích ngược với các cấu hình cũ (web_ports/shell_ports/other_ports, port_forwarding, minecraft_router).
+ * Lưu ý: Cấu hình dịch vụ SSH / SFTP / FTP đã được tách riêng sang thư mục config/service/.
+ * Vẫn giữ tương thích ngược với các cấu hình cũ (web_ports/other_ports, port_forwarding, minecraft_router).
  */
 public class NetworkConfig {
 
-    private static final String CONFIG_FILE = "network-config.json";
+    public static final String CONFIG_FILE = "config/network-config.json";
+    public static final String LEGACY_CONFIG_FILE = "network-config.json";
 
     // ===== Cấu hình chung =====
     private boolean enabled;
@@ -99,16 +100,48 @@ public class NetworkConfig {
         this.minecraftDefaultPort = 25565;
     }
 
-    public static NetworkConfig load() {
+    public static File ensureConfigFile() {
         File configFile = MjtPaths.resolve(CONFIG_FILE);
-
-        if (!configFile.exists()) {
-            OutputLogger.warning("Không tìm thấy tệp cấu hình mạng. Đang khởi tạo " + CONFIG_FILE + "...");
-            createDefaultConfig();
-            return loadFromExistingFile(configFile);
+        File parent = configFile.getParentFile();
+        if (parent != null && !parent.exists()) {
+            parent.mkdirs();
         }
+        if (!configFile.exists()) {
+            File legacyFile = MjtPaths.resolve(LEGACY_CONFIG_FILE);
+            if (legacyFile.isFile()) {
+                migrateLegacyConfig(legacyFile, configFile);
+            } else {
+                OutputLogger.warning("Không tìm thấy tệp cấu hình mạng. Đang khởi tạo " + CONFIG_FILE + "...");
+                createDefaultConfig();
+            }
+        }
+        return configFile;
+    }
 
+    public static NetworkConfig load() {
+        File configFile = ensureConfigFile();
         return loadFromExistingFile(configFile);
+    }
+
+    private static void migrateLegacyConfig(File legacyFile, File targetFile) {
+        try {
+            String raw = Files.readString(legacyFile.toPath(), StandardCharsets.UTF_8);
+            Map<String, Object> root = SimpleJsonParser.parseObject(raw);
+            boolean hadService = root.remove("service") != null;
+            String migratedJson = toPrettyJson(root, 0) + "\n";
+            Files.writeString(targetFile.toPath(), migratedJson, StandardCharsets.UTF_8);
+
+            File backup = new File(legacyFile.getParentFile(), LEGACY_CONFIG_FILE + ".bak");
+            if (!backup.exists()) {
+                legacyFile.renameTo(backup);
+            }
+            OutputLogger.success("Đã di chuyển cấu hình mạng sang " + targetFile.getPath()
+                    + (hadService ? " (đã bỏ mục 'service' vì chuyển sang config/service/)" : ""));
+        } catch (Exception e) {
+            OutputLogger.warning("Không thể di chuyển " + legacyFile.getPath() + ": " + e.getMessage()
+                    + ". Đang khởi tạo " + CONFIG_FILE + " mặc định.");
+            createDefaultConfig();
+        }
     }
 
     private static NetworkConfig loadFromExistingFile(File configFile) {
@@ -158,23 +191,10 @@ public class NetworkConfig {
                     "legacy-other", config.tcpOtherServices);
         }
 
-        // ===== 2. Service (ssh, sftp, ftp...) =====
-        Map<String, Object> serviceMap = getMap(root, "service");
-        if (serviceMap != null) {
-            for (Map.Entry<String, Object> entry : serviceMap.entrySet()) {
-                Map<String, Object> item = asMap(entry.getValue());
-                if (item == null) continue;
-                boolean en = getBool(item, "enabled", true);
-                if (!en) continue;
-                String ip = getStr(item, "ip", "127.0.0.1");
-                int port = getPort(item, "listen_port", -1);
-                if (port <= 0) port = getPort(item, "port", -1);
-                if (port > 0) {
-                    config.shellServices.add(new ServiceEndpoint(
-                            entry.getKey(), ServiceEndpoint.Category.SHELL, true,
-                            ip, port, false, "tcp", false, "", "", "/"));
-                }
-            }
+        // ===== 2. Mục 'service' đã được tách sang thư mục config/service/ =====
+        if (root.containsKey("service")) {
+            OutputLogger.info("Lưu ý: Mục 'service' trong " + CONFIG_FILE
+                    + " đã chuyển sang thư mục config/service/ (ssh-config.conf, sftp-config.conf, ftp-config.conf).");
         }
 
         // ===== 3. AI Assistant =====
@@ -375,26 +395,10 @@ public class NetworkConfig {
                 "  \"smart_multiplexer\": {\n" +
                 "    \"enabled\": true,\n" +
                 "    \"listen_port\": 25565,\n" +
+                "    \"public_host\": \"auto\",\n" +
+                "    \"public_port\": \"auto\",\n" +
                 "    \"ssh_check_timeout_ms\": 2000,\n" +
                 "    \"web_check_timeout_ms\": 2500\n" +
-                "  },\n" +
-                "\n" +
-                "  \"service\": {\n" +
-                "    \"ssh\": {\n" +
-                "      \"enabled\": true,\n" +
-                "      \"ip\": \"127.0.0.1\",\n" +
-                "      \"listen_port\": 22\n" +
-                "    },\n" +
-                "    \"sftp\": {\n" +
-                "      \"enabled\": true,\n" +
-                "      \"ip\": \"127.0.0.1\",\n" +
-                "      \"listen_port\": 22\n" +
-                "    },\n" +
-                "    \"ftp\": {\n" +
-                "      \"enabled\": false,\n" +
-                "      \"ip\": \"127.0.0.1\",\n" +
-                "      \"listen_port\": 21\n" +
-                "    }\n" +
                 "  },\n" +
                 "\n" +
                 "  \"ai_assistant\": {\n" +
@@ -537,6 +541,68 @@ public class NetworkConfig {
         return String.valueOf(v).trim();
     }
 
+    @SuppressWarnings("unchecked")
+    private static String toPrettyJson(Object val, int indent) {
+        String pad = "  ".repeat(Math.max(0, indent));
+        String childPad = "  ".repeat(Math.max(0, indent + 1));
+        if (val == null) {
+            return "null";
+        }
+        if (val instanceof Boolean || val instanceof Number) {
+            return String.valueOf(val);
+        }
+        if (val instanceof Map) {
+            Map<String, Object> map = (Map<String, Object>) val;
+            if (map.isEmpty()) return "{}";
+            StringBuilder sb = new StringBuilder("{\n");
+            int i = 0;
+            for (Map.Entry<String, Object> entry : map.entrySet()) {
+                sb.append(childPad).append('"').append(escapeJson(entry.getKey())).append("\": ")
+                        .append(toPrettyJson(entry.getValue(), indent + 1));
+                if (++i < map.size()) sb.append(',');
+                sb.append('\n');
+            }
+            sb.append(pad).append('}');
+            return sb.toString();
+        }
+        if (val instanceof List) {
+            List<Object> list = (List<Object>) val;
+            if (list.isEmpty()) return "[]";
+            StringBuilder sb = new StringBuilder("[\n");
+            for (int i = 0; i < list.size(); i++) {
+                sb.append(childPad).append(toPrettyJson(list.get(i), indent + 1));
+                if (i + 1 < list.size()) sb.append(',');
+                sb.append('\n');
+            }
+            sb.append(pad).append(']');
+            return sb.toString();
+        }
+        return "\"" + escapeJson(String.valueOf(val)) + "\"";
+    }
+
+    private static String escapeJson(String s) {
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"': sb.append("\\\""); break;
+                case '\\': sb.append("\\\\"); break;
+                case '\b': sb.append("\\b"); break;
+                case '\f': sb.append("\\f"); break;
+                case '\n': sb.append("\\n"); break;
+                case '\r': sb.append("\\r"); break;
+                case '\t': sb.append("\\t"); break;
+                default:
+                    if (c < 0x20) {
+                        sb.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+            }
+        }
+        return sb.toString();
+    }
+
     // ==========================================
     // GETTERS
     // ==========================================
@@ -554,6 +620,9 @@ public class NetworkConfig {
     public int getWebCheckTimeoutMs() { return webCheckTimeoutMs; }
 
     public List<ServiceEndpoint> getShellServices() { return shellServices; }
+    public void setShellServices(List<ServiceEndpoint> shellServices) {
+        this.shellServices = shellServices != null ? new ArrayList<>(shellServices) : new ArrayList<>();
+    }
     public List<ServiceEndpoint> getTcpWebServices() { return tcpWebServices; }
     public List<ServiceEndpoint> getTcpOtherServices() { return tcpOtherServices; }
     public List<ServiceEndpoint> getUdpWebServices() { return udpWebServices; }

@@ -174,20 +174,46 @@ public class ProtocolSniffer {
      * hay không
      */
     public static boolean isShellResponse(byte[] data, int length) {
-        if (data == null || length <= 0)
-            return false;
-        if (length >= 4) {
-            String prefix = new String(data, 0, Math.min(length, 12), StandardCharsets.US_ASCII);
-            if (prefix.startsWith("SSH-") || prefix.startsWith("220 ") || prefix.startsWith("220-")) {
-                return true;
-            }
+        if (isSshResponse(data, length) || isFtpResponse(data, length)) {
+            return true;
         }
         // Telnet IAC negotiation (0xFF followed by WILL/WONT/DO/DONT)
-        if (length >= 3 && (data[0] & 0xFF) == 0xFF) {
+        if (data != null && length >= 3 && (data[0] & 0xFF) == 0xFF) {
             int cmd = data[1] & 0xFF;
             return cmd >= 0xFB && cmd <= 0xFE;
         }
         return false;
+    }
+
+    public static boolean isSshResponse(byte[] data, int length) {
+        if (data == null || length < 4) {
+            return false;
+        }
+        String prefix = new String(data, 0, Math.min(length, 12), StandardCharsets.US_ASCII);
+        return prefix.startsWith("SSH-");
+    }
+
+    public static boolean isFtpResponse(byte[] data, int length) {
+        if (data == null || length < 4) {
+            return false;
+        }
+        String prefix = new String(data, 0, Math.min(length, 12), StandardCharsets.US_ASCII);
+        return prefix.startsWith("220 ") || prefix.startsWith("220-");
+    }
+
+    public static boolean isFtpClientHint(byte[] data, int length) {
+        if (data == null || length < 4) {
+            return false;
+        }
+        String prefix = new String(data, 0, Math.min(length, 12), StandardCharsets.US_ASCII)
+                .toUpperCase(Locale.ROOT);
+        return prefix.startsWith("USER ")
+                || prefix.startsWith("AUTH ")
+                || prefix.startsWith("FEAT")
+                || prefix.startsWith("SYST")
+                || prefix.startsWith("OPTS ")
+                || prefix.startsWith("QUIT")
+                || prefix.startsWith("HELP");
     }
 
     /**

@@ -30,6 +30,9 @@ import com.mjt.box.ui.OutputLogger;
 public class ProotOrchestrator {
 
     private static final int MAX_LOG_LINES = 100;
+    private static final String PROFILE_FILE = ".mjt-profile";
+    private static volatile String cachedLaunchKey;
+    private static volatile LaunchConfig cachedLaunchConfig;
 
     private volatile Process prootProcess;
     private BufferedWriter processStdin;
@@ -79,25 +82,13 @@ public class ProotOrchestrator {
             prootExe.setExecutable(true, false);
         }
 
-        boolean isTermuxNativeProot = profile.isTermux() && isTermuxNativeBinary(prootExe, profile);
-        File prootTmpDir = DistroProvisioner.resolveProotTmpDir();
         File resolvedRootfs = MjtPaths.resolve(rootfsDir);
-        File l2sDir = prepareGuestDirectories(resolvedRootfs);
-        applyDistroRuntimePatches(rootfsDir, resolvedRootfs);
-
-        ProotCapabilities caps = parseCapabilitiesFromHelp(queryProotHelp(prootExe));
-        boolean useLink2Symlink = caps.link2symlink && profile.isAndroid();
-        boolean useSysvIpc = caps.sysvipc && profile.isAndroid();
-        boolean useKillOnExit = caps.killOnExit;
-
-        LaunchConfig chosen = negotiateLaunchConfig(
-                prootExe, resolvedRootfs, shellPath, profile, isTermuxNativeProot,
-                prootTmpDir, l2sDir, useLink2Symlink, useSysvIpc, useKillOnExit,
-                ConfigManager.get("proot-seccomp", "auto"));
+        String seccompCfg = ConfigManager.get("proot-seccomp", "auto");
+        ProotLaunchContext ctx = prepareProotLaunchContext(prootExe, rootfsDir, resolvedRootfs, shellPath, profile, seccompCfg);
 
         List<String> command = buildProotBaseCommand(
-                prootExe, resolvedRootfs, baseDir.getAbsolutePath(), chosen.bindPaths,
-                useLink2Symlink, useSysvIpc, useKillOnExit);
+                prootExe, resolvedRootfs, baseDir.getAbsolutePath(), ctx.launchConfig.bindPaths,
+                ctx.useLink2Symlink, ctx.useSysvIpc, ctx.useKillOnExit);
 
         StartupScriptManager.clearRestartMarker();
         installRestartCommand(resolvedRootfs);
@@ -110,9 +101,9 @@ public class ProotOrchestrator {
         } else {
             pb.redirectErrorStream(true);
         }
-        configureEnvironment(pb.environment(), profile, isTermuxNativeProot,
-                rootfsDir, resolvedRootfs, prootTmpDir, useLink2Symlink ? l2sDir : null,
-                chosen.disableSeccomp, interactive);
+        configureEnvironment(pb.environment(), profile, ctx.isTermuxNativeProot,
+                rootfsDir, resolvedRootfs, ctx.prootTmpDir, ctx.useLink2Symlink ? ctx.l2sDir : null,
+                ctx.launchConfig.disableSeccomp, interactive);
 
         Process started = pb.start();
         synchronized (this) {
@@ -173,6 +164,181 @@ public class ProotOrchestrator {
         OutputLogger.info("Phiên làm việc kết thúc. Đã đóng gói và giải phóng vùng nhớ ảo.");
     }
 
+    private static final class ProotLaunchContext {
+        final boolean isTermuxNativeProot;
+        final File prootTmpDir;
+        final File l2sDir;
+        final boolean useLink2Symlink;
+        final boolean useSysvIpc;
+        final boolean useKillOnExit;
+        final LaunchConfig launchConfig;
+
+        ProotLaunchContext(boolean isTermuxNativeProot, File prootTmpDir, File l2sDir,
+                           boolean useLink2Symlink, boolean useSysvIpc, boolean useKillOnExit,
+                           LaunchConfig launchConfig) {
+            this.isTermuxNativeProot = isTermuxNativeProot;
+            this.prootTmpDir = prootTmpDir;
+            this.l2sDir = l2sDir;
+            this.useLink2Symlink = useLink2Symlink;
+            this.useSysvIpc = useSysvIpc;
+            this.useKillOnExit = useKillOnExit;
+            this.launchConfig = launchConfig;
+        }
+    }
+
+    private static ProotLaunchContext prepareProotLaunchContext(File prootExe, String rootfsDir, File resolvedRootfs,
+                                                                String shellPath, HostProfile profile,
+                                                                String seccompConfig) throws IOException {
+        boolean isTermuxNativeProot = profile.isTermux() && isTermuxNativeBinary(prootExe, profile);
+        File prootTmpDir = DistroProvisioner.resolveProotTmpDir();
+        File l2sDir = prepareGuestDirectories(resolvedRootfs);
+        applyDistroRuntimePatches(rootfsDir, resolvedRootfs);
+
+        ProotCapabilities caps = parseCapabilitiesFromHelp(queryProotHelp(prootExe));
+        boolean useLink2Symlink = caps.link2symlink && profile.isAndroid();
+        boolean useSysvIpc = caps.sysvipc && profile.isAndroid();
+        boolean useKillOnExit = caps.killOnExit;
+
+        String cacheKey = resolvedRootfs.getAbsolutePath() + "|" + shellPath + "|" + seccompConfig;
+        LaunchConfig chosen = cachedLaunchConfig;
+        if (chosen == null || !cacheKey.equals(cachedLaunchKey)) {
+            chosen = negotiateLaunchConfig(
+                    prootExe, resolvedRootfs, shellPath, profile, isTermuxNativeProot,
+                    prootTmpDir, l2sDir, useLink2Symlink, useSysvIpc, useKillOnExit, seccompConfig);
+            cachedLaunchKey = cacheKey;
+            cachedLaunchConfig = chosen;
+        }
+        return new ProotLaunchContext(isTermuxNativeProot, prootTmpDir, l2sDir,
+                useLink2Symlink, useSysvIpc, useKillOnExit, chosen);
+    }
+
+    /**
+     * Trả về [rootfsDirName, shellPath] của PRoot hiện đang sẵn sàng trên host Linux, hoặc null nếu chưa cài.
+     */
+    public static String[] readHealthyActiveProfile() {
+        HostProfile profile = HardwareProber.probeHost();
+        if (!profile.isLinuxKernel()) {
+            return null;
+        }
+        File profileMarker = MjtPaths.resolve(PROFILE_FILE);
+        if (!profileMarker.isFile()) {
+            return null;
+        }
+        try {
+            String raw = Files.readString(profileMarker.toPath(), StandardCharsets.UTF_8).trim();
+            if (raw.isEmpty()) {
+                return null;
+            }
+            String[] parts = raw.split("\\|");
+            String rootfsName = parts[0].trim();
+            String shellPath = parts.length > 1 && !parts[1].trim().isEmpty() ? parts[1].trim() : "/bin/sh";
+            File rootfsDir = MjtPaths.resolve(rootfsName);
+            File prootExe = DistroProvisioner.resolveProotExecutable(false);
+            if (prootExe != null && prootExe.isFile() && prootExe.length() > 0
+                    && DistroProvisioner.isRootfsHealthy(rootfsDir, shellPath)) {
+                return new String[]{rootfsName, shellPath};
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    /**
+     * Tạo ProcessBuilder cho phiên SSH (interactive shell hoặc exec command),
+     * ưu tiên chạy bên trong Linux PRoot nếu đã cài đặt, hoặc dự phòng sang shell của máy chủ.
+     */
+    public static ProcessBuilder createSshProcessBuilder(String shellMode, String execCommand,
+                                                         Map<String, String> sshEnv) throws IOException {
+        String mode = shellMode == null ? "auto" : shellMode.trim().toLowerCase(Locale.ROOT);
+        HostProfile profile = HardwareProber.probeHost();
+        File baseDir = MjtPaths.getBaseDir();
+        String[] activeProfile = !"host".equals(mode) ? readHealthyActiveProfile() : null;
+
+        if ("proot".equals(mode) && activeProfile == null) {
+            throw new IOException("Chế độ shell-mode=proot nhưng môi trường PRoot Linux chưa sẵn sàng (chỉ chạy trên host Linux đã setup).");
+        }
+
+        if (activeProfile != null) {
+            try {
+                String rootfsDir = activeProfile[0];
+                String shellPath = activeProfile[1];
+                File resolvedRootfs = MjtPaths.resolve(rootfsDir);
+                File prootExe = DistroProvisioner.resolveProotExecutable(false);
+                if (prootExe != null && prootExe.exists()) {
+                    if (!prootExe.canExecute()) {
+                        prootExe.setExecutable(true, false);
+                    }
+                    String seccompCfg = ConfigManager.get("proot-seccomp", "auto");
+                    ProotLaunchContext ctx = prepareProotLaunchContext(
+                            prootExe, rootfsDir, resolvedRootfs, shellPath, profile, seccompCfg);
+
+                    List<String> cmd = buildProotBaseCommand(
+                            prootExe, resolvedRootfs, baseDir.getAbsolutePath(), ctx.launchConfig.bindPaths,
+                            ctx.useLink2Symlink, ctx.useSysvIpc, ctx.useKillOnExit);
+                    cmd.add(shellPath);
+                    if (execCommand != null && !execCommand.isEmpty()) {
+                        cmd.add("-c");
+                        cmd.add(execCommand);
+                    } else {
+                        cmd.add("-i");
+                    }
+
+                    ProcessBuilder pb = new ProcessBuilder(cmd);
+                    pb.directory(baseDir);
+                    configureEnvironment(pb.environment(), profile, ctx.isTermuxNativeProot,
+                            rootfsDir, resolvedRootfs, ctx.prootTmpDir,
+                            ctx.useLink2Symlink ? ctx.l2sDir : null,
+                            ctx.launchConfig.disableSeccomp, false);
+                    pb.environment().put("HOME", "/root");
+                    pb.environment().put("USER", "root");
+                    applySafeSshEnv(pb.environment(), sshEnv);
+                    return pb;
+                }
+            } catch (Exception e) {
+                if ("proot".equals(mode)) {
+                    throw new IOException("Không thể khởi tạo phiên PRoot SSH: " + e.getMessage(), e);
+                }
+            }
+        }
+
+        // Dự phòng sang shell của máy chủ tại thư mục làm việc MjtPaths
+        List<String> hostCmd = new ArrayList<>();
+        if (profile.getEnvironment() == HardwareProber.HostEnvironment.WINDOWS) {
+            hostCmd.add("cmd.exe");
+            if (execCommand != null && !execCommand.isEmpty()) {
+                hostCmd.add("/c");
+                hostCmd.add(execCommand);
+            } else {
+                hostCmd.add("/Q");
+            }
+        } else {
+            String hostShell = new File("/bin/bash").canExecute() ? "/bin/bash" : "/bin/sh";
+            hostCmd.add(hostShell);
+            if (execCommand != null && !execCommand.isEmpty()) {
+                hostCmd.add("-c");
+                hostCmd.add(execCommand);
+            } else {
+                hostCmd.add("-i");
+            }
+        }
+        ProcessBuilder pb = new ProcessBuilder(hostCmd);
+        pb.directory(baseDir);
+        applySafeSshEnv(pb.environment(), sshEnv);
+        return pb;
+    }
+
+    private static void applySafeSshEnv(Map<String, String> targetEnv, Map<String, String> sshEnv) {
+        if (sshEnv == null || sshEnv.isEmpty()) {
+            return;
+        }
+        for (String key : new String[]{"TERM", "LANG", "LC_ALL", "COLORTERM"}) {
+            String val = sshEnv.get(key);
+            if (val != null && !val.trim().isEmpty()) {
+                targetEnv.put(key, val.trim());
+            }
+        }
+    }
+
     public static ProotCapabilities parseCapabilitiesFromHelp(String helpText) {
         if (helpText == null || helpText.isEmpty()) {
             return new ProotCapabilities(false, false, false);
@@ -204,11 +370,11 @@ public class ProotOrchestrator {
         return true;
     }
 
-    private LaunchConfig negotiateLaunchConfig(File prootExe, File resolvedRootfs, String shellPath,
-                                               HostProfile profile, boolean isTermuxNativeProot,
-                                               File prootTmpDir, File l2sDir,
-                                               boolean useLink2Symlink, boolean useSysvIpc, boolean useKillOnExit,
-                                               String seccompConfig) throws IOException {
+    private static LaunchConfig negotiateLaunchConfig(File prootExe, File resolvedRootfs, String shellPath,
+                                                      HostProfile profile, boolean isTermuxNativeProot,
+                                                      File prootTmpDir, File l2sDir,
+                                                      boolean useLink2Symlink, boolean useSysvIpc, boolean useKillOnExit,
+                                                      String seccompConfig) throws IOException {
         boolean preferredDisableSeccomp = resolvePreferredDisableSeccomp(profile, isTermuxNativeProot, seccompConfig);
         List<String> fullBinds = collectBindMounts(profile, false);
         List<String> minimalBinds = collectBindMounts(profile, true);
@@ -257,7 +423,7 @@ public class ProotOrchestrator {
         return candidates.get(0);
     }
 
-    private String runProotSmokeTest(File prootExe, File resolvedRootfs, String shellPath,
+    private static String runProotSmokeTest(File prootExe, File resolvedRootfs, String shellPath,
                                      HostProfile profile, boolean isTermuxNativeProot,
                                      File prootTmpDir, File l2sDir,
                                      boolean useLink2Symlink, boolean useSysvIpc, boolean useKillOnExit,
@@ -300,7 +466,7 @@ public class ProotOrchestrator {
         }
     }
 
-    private List<String> collectBindMounts(HostProfile profile, boolean minimalOnly) {
+    private static List<String> collectBindMounts(HostProfile profile, boolean minimalOnly) {
         List<String> binds = new ArrayList<>();
         String[] candidates = minimalOnly
                 ? new String[]{"/proc", "/dev"}
@@ -319,7 +485,7 @@ public class ProotOrchestrator {
         return binds;
     }
 
-    private List<String> buildProotBaseCommand(File prootExe, File resolvedRootfs, String hostWorkspace,
+    private static List<String> buildProotBaseCommand(File prootExe, File resolvedRootfs, String hostWorkspace,
                                                List<String> bindPaths,
                                                boolean useLink2Symlink, boolean useSysvIpc, boolean useKillOnExit) {
         List<String> command = new ArrayList<>();
@@ -375,7 +541,7 @@ public class ProotOrchestrator {
         }
     }
 
-    private File prepareGuestDirectories(File resolvedRootfs) {
+    private static File prepareGuestDirectories(File resolvedRootfs) {
         File l2sDir = new File(resolvedRootfs, ".l2s");
         if (!resolvedRootfs.isDirectory()) {
             return l2sDir;
@@ -401,7 +567,7 @@ public class ProotOrchestrator {
         return l2sDir;
     }
 
-    private void seedGuestNetworkFiles(File resolvedRootfs) {
+    private static void seedGuestNetworkFiles(File resolvedRootfs) {
         File etcDir = new File(resolvedRootfs, "etc");
         if (!etcDir.isDirectory()) {
             return;
@@ -424,7 +590,7 @@ public class ProotOrchestrator {
         }
     }
 
-    private void applyDistroRuntimePatches(String rootfsDir, File resolvedRootfs) {
+    private static void applyDistroRuntimePatches(String rootfsDir, File resolvedRootfs) {
         if (!resolvedRootfs.isDirectory()) {
             return;
         }
@@ -480,7 +646,7 @@ public class ProotOrchestrator {
         }
     }
 
-    private void fixJvmSecurityPolicyPermissions(File jvm) {
+    private static void fixJvmSecurityPolicyPermissions(File jvm) {
         File policyUnlimited = new File(jvm, "conf/security/policy/unlimited");
         if (!policyUnlimited.isDirectory()) {
             return;
@@ -500,7 +666,7 @@ public class ProotOrchestrator {
         }
     }
 
-    private void configureEnvironment(Map<String, String> env, HostProfile profile, boolean isTermuxNativeProot,
+    private static void configureEnvironment(Map<String, String> env, HostProfile profile, boolean isTermuxNativeProot,
                                       String rootfsDir, File resolvedRootfs, File prootTmpDir,
                                       File l2sDir, boolean disableSeccomp, boolean interactive) {
         // Loại bỏ LD_PRELOAD (VD: libtermux-exec.so trên Termux) để không làm lỗi execve trong PRoot guest
@@ -558,13 +724,13 @@ public class ProotOrchestrator {
         }
     }
 
-    private boolean isTermuxNativeBinary(File prootExe, HostProfile profile) {
+    private static boolean isTermuxNativeBinary(File prootExe, HostProfile profile) {
         String path = prootExe.getAbsolutePath();
         String prefix = profile.getTermuxPrefix();
         return (!prefix.isEmpty() && path.startsWith(prefix)) || path.contains("com.termux/files/usr/bin/proot");
     }
 
-    private String queryProotHelp(File prootExe) {
+    private static String queryProotHelp(File prootExe) {
         try {
             ProcessBuilder pb = new ProcessBuilder(prootExe.getAbsolutePath(), "--help")
                     .redirectErrorStream(true);

@@ -515,11 +515,47 @@ public class SmartMultiplexer {
             return null;
         }
 
+        boolean isSshClient = (clientHint == ProtocolType.SSH);
+        boolean isFtpClient = initialData.length > 0 && ProtocolSniffer.isFtpClientHint(initialData, initialData.length);
+        if (initialData.length > 0 && !isSshClient && !isFtpClient) {
+            return null;
+        }
+
+        List<ServiceEndpoint> sshEndpoints = new ArrayList<>();
+        List<ServiceEndpoint> ftpEndpoints = new ArrayList<>();
+        for (ServiceEndpoint ep : services) {
+            if (isFtpEndpoint(ep)) {
+                ftpEndpoints.add(ep);
+            } else {
+                sshEndpoints.add(ep);
+            }
+        }
+
+        if (isSshClient) {
+            return probeShellCandidates(sshEndpoints, initialData, true, false);
+        }
+        if (isFtpClient) {
+            return probeShellCandidates(ftpEndpoints, initialData, false, true);
+        }
+
+        // Client chưa gửi byte mở đầu: ưu tiên kiểm tra FTP (client đợi 220), sau đó mới thử SSH
+        VerifiedRoute ftpMatch = probeShellCandidates(ftpEndpoints, initialData, false, true);
+        if (ftpMatch != null) {
+            return ftpMatch;
+        }
+        return probeShellCandidates(sshEndpoints, initialData, true, false);
+    }
+
+    private VerifiedRoute probeShellCandidates(List<ServiceEndpoint> candidates, byte[] initialData,
+                                               boolean expectSsh, boolean expectFtp) {
+        if (candidates == null || candidates.isEmpty()) {
+            return null;
+        }
         Set<String> probedKeys = new LinkedHashSet<>();
 
-        for (ServiceEndpoint ep : services) {
+        for (ServiceEndpoint ep : candidates) {
             if (guardSelfLoop(ep)) continue;
-            if (!probedKeys.add(ep.getTargetKey())) continue; // Tránh probe trùng ip:port (vd ssh + sftp cùng 22)
+            if (!probedKeys.add(ep.getTargetKey())) continue;
 
             Socket backend = tryConnectTarget(ep.getIp(), ep.getPort());
             if (backend == null) continue;
@@ -532,8 +568,11 @@ public class SmartMultiplexer {
                 }
 
                 ProbeReadResult reply = readBackendVerification(backend, sshCheckTimeoutMs);
-                if (!reply.eof && reply.data.length > 0
-                        && ProtocolSniffer.isShellResponse(reply.data, reply.data.length)) {
+                boolean matched = !reply.eof && reply.data.length > 0 && (
+                        (expectSsh && ProtocolSniffer.isSshResponse(reply.data, reply.data.length))
+                        || (expectFtp && ProtocolSniffer.isFtpResponse(reply.data, reply.data.length))
+                        || (!expectSsh && !expectFtp && ProtocolSniffer.isShellResponse(reply.data, reply.data.length)));
+                if (matched) {
                     String banner = new String(reply.data, 0, Math.min(reply.data.length, 24),
                             StandardCharsets.US_ASCII).trim();
                     return new VerifiedRoute(ep, backend, reply.data,
@@ -545,6 +584,14 @@ public class SmartMultiplexer {
             }
         }
         return null;
+    }
+
+    private static boolean isFtpEndpoint(ServiceEndpoint ep) {
+        if (ep == null || ep.getName() == null) {
+            return false;
+        }
+        String lower = ep.getName().trim().toLowerCase(Locale.ROOT);
+        return "ftp".equals(lower) || lower.startsWith("ftp-") || lower.startsWith("ftps");
     }
 
     // ==========================================
