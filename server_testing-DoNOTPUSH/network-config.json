@@ -12,24 +12,6 @@
     "web_check_timeout_ms": 2500
   },
 
-  "service": {
-    "ssh": {
-      "enabled": true,
-      "ip": "127.0.0.1",
-      "listen_port": 22
-    },
-    "sftp": {
-      "enabled": true,
-      "ip": "127.0.0.1",
-      "listen_port": 22
-    },
-    "ftp": {
-      "enabled": false,
-      "ip": "127.0.0.1",
-      "listen_port": 21
-    }
-  },
-
   "ai_assistant": {
     "enabled": true,
     "online_enabled": false,
