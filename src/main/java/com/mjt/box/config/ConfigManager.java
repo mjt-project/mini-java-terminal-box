@@ -1,5 +1,6 @@
 package com.mjt.box.config;
 
+import com.mjt.box.boot.HardwareProber;
 import com.mjt.box.ui.ConsoleColors;
 import com.mjt.box.ui.OutputLogger;
 
@@ -25,8 +26,10 @@ public class ConfigManager {
             createDefaultConfig(configFile);
         }
 
+        properties.clear();
         try (FileInputStream fis = new FileInputStream(configFile)) {
             properties.load(fis);
+            HardwareProber.invalidateCache();
             OutputLogger.success("Đã nạp thành công cấu hình từ " + CONFIG_FILE);
         } catch (IOException e) {
             OutputLogger.error("Lỗi đọc tệp cấu hình: " + e.getMessage());
@@ -53,8 +56,12 @@ public class ConfigManager {
                 "debian-frontend-noninteractive=true\n\n" +
                 
                 "# 3. Ép buộc Kiến trúc (Architecture Override)\n" +
-                "# Chỉ dùng khi hệ thống nhận diện sai CPU. Hỗ trợ: x86_64, aarch64, auto\n" +
-                "force-architecture=auto\n";
+                "# Chỉ dùng khi muốn ghi đè CPU tự động. Hỗ trợ: auto, x86_64, aarch64, armv7, armhf, x86\n" +
+                "force-architecture=auto\n\n" +
+
+                "# 4. Chế độ Seccomp của PRoot (auto, true, false)\n" +
+                "# 'auto' tự chọn theo Termux/Android/Docker/Linux và tự thử lại nếu nhân chặn seccomp.\n" +
+                "proot-seccomp=auto\n";
 
             // Ghi mảng byte ra file vật lý
             fos.write(defaultConfig.getBytes("UTF-8"));

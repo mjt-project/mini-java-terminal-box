@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
 
+import com.mjt.box.boot.HardwareProber;
 import com.mjt.box.config.ConfigManager;
 import com.mjt.box.config.MjtPaths;
 import com.mjt.box.config.StartupScriptManager;
@@ -37,6 +38,7 @@ public class ServerMain {
         System.out.println("   Phiên bản hiện tại của MJT Box: " + DistroManager.getMjtBoxVersion());
         System.out.println("\n==================================================");
         ConfigManager.loadConfig();
+        HardwareProber.verifyHostEnvironment();
         File startupFile = StartupScriptManager.ensureStartupFile();
         System.out.println("[*] Tệp lệnh khởi động: " + startupFile.getPath());
 
@@ -152,10 +154,10 @@ public class ServerMain {
 
             File rootfsDir = MjtPaths.resolve(targetRootfs);
             DistroProvisioner.ensureCompatibleProotIfPresent();
-            File prootBinary = MjtPaths.resolve("proot");
+            File prootBinary = DistroProvisioner.resolveProotExecutable(false);
 
             if (DistroProvisioner.isRootfsHealthy(rootfsDir, targetShell)
-                    && prootBinary.exists() && prootBinary.length() > 0) {
+                    && prootBinary != null && prootBinary.exists() && prootBinary.length() > 0) {
                 needsProvisioning = false;
                 OutputLogger.success("Tìm thấy Profile hợp lệ: " + targetRootfs);
             } else {

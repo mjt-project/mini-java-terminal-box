@@ -12,13 +12,19 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
+import com.mjt.box.boot.HardwareProber;
+import com.mjt.box.boot.HardwareProber.HostProfile;
 import com.mjt.box.config.ConfigManager;
 import com.mjt.box.config.MjtPaths;
 import com.mjt.box.config.StartupScriptManager;
+import com.mjt.box.provision.DistroProvisioner;
 import com.mjt.box.ui.OutputLogger;
 
 public class ProotOrchestrator {
@@ -30,6 +36,31 @@ public class ProotOrchestrator {
     private Thread shutdownHook;
     private final Deque<String> recentLogs = new ArrayDeque<>();
 
+    /**
+     * Cờ khả dụng của binary PRoot (phát hiện động từ `proot --help`).
+     */
+    public static final class ProotCapabilities {
+        public final boolean link2symlink;
+        public final boolean sysvipc;
+        public final boolean killOnExit;
+
+        public ProotCapabilities(boolean link2symlink, boolean sysvipc, boolean killOnExit) {
+            this.link2symlink = link2symlink;
+            this.sysvipc = sysvipc;
+            this.killOnExit = killOnExit;
+        }
+    }
+
+    public static final class LaunchConfig {
+        public final List<String> bindPaths;
+        public final boolean disableSeccomp;
+
+        public LaunchConfig(List<String> bindPaths, boolean disableSeccomp) {
+            this.bindPaths = bindPaths;
+            this.disableSeccomp = disableSeccomp;
+        }
+    }
+
     public void bootEnvironment(String rootfsDir, String shellPath) throws Exception {
         bootEnvironment(rootfsDir, shellPath, true, null);
     }
@@ -38,163 +69,40 @@ public class ProotOrchestrator {
             throws Exception {
         OutputLogger.info("Đang nạp lõi Engine. Chuẩn bị đoạt quyền I/O...");
 
+        HostProfile profile = HardwareProber.probeHost();
         File baseDir = MjtPaths.getBaseDir();
-        File prootExe = MjtPaths.resolve("proot");
-        if (prootExe.exists() && !prootExe.canExecute()) {
+        File prootExe = DistroProvisioner.resolveProotExecutable(true);
+        if (!prootExe.exists()) {
+            throw new IOException("Không tìm thấy binary PRoot tại: " + prootExe.getAbsolutePath());
+        }
+        if (!prootExe.canExecute()) {
             prootExe.setExecutable(true, false);
         }
 
+        boolean isTermuxNativeProot = profile.isTermux() && isTermuxNativeBinary(prootExe, profile);
+        File prootTmpDir = DistroProvisioner.resolveProotTmpDir();
         File resolvedRootfs = MjtPaths.resolve(rootfsDir);
-        File guestRoot = new File(resolvedRootfs, "root");
-        if (resolvedRootfs.isDirectory() && !guestRoot.exists()) {
-            guestRoot.mkdirs();
-        }
-        File guestTmp = new File(resolvedRootfs, "tmp");
-        if (resolvedRootfs.isDirectory()) {
-            guestTmp.mkdirs();
-            guestTmp.setReadable(true, false);
-            guestTmp.setWritable(true, false);
-            guestTmp.setExecutable(true, false);
-        }
-        // Lấy thư mục hiện tại của Host / PluginDataFolder
-        String hostWorkspace = baseDir.getAbsolutePath();
+        File l2sDir = prepareGuestDirectories(resolvedRootfs);
+        applyDistroRuntimePatches(rootfsDir, resolvedRootfs);
 
-        // ==========================================
-        // [AUTO-PATCH] only for ubuntu / debian
-        // ==========================================
-        if (rootfsDir.contains("ubuntu") || rootfsDir.contains("debian")) {
-            // 1. Trị dứt điểm lỗi "ucf: do not have write privilege"
-            File ucfDir = new File(resolvedRootfs, "var/lib/ucf");
-            if (!ucfDir.exists()) {
-                ucfDir.mkdirs();
-            }
-            ucfDir.setWritable(true, false); // Cấp quyền ghi tuyệt đối (chmod 777) cho ucf
+        ProotCapabilities caps = parseCapabilitiesFromHelp(queryProotHelp(prootExe));
+        boolean useLink2Symlink = caps.link2symlink && profile.isAndroid();
+        boolean useSysvIpc = caps.sysvipc && profile.isAndroid();
+        boolean useKillOnExit = caps.killOnExit;
 
-            // 2. Ép APT triệt sản: Không cài gói rác (Recommends/Suggests)
-            File aptConfDir = new File(resolvedRootfs, "etc/apt/apt.conf.d");
-            if (aptConfDir.exists()) {
-                try {
-                    File aptOptimize = new File(aptConfDir, "99-mjt-optimize");
-                    java.nio.file.Files.writeString(aptOptimize.toPath(),
-                        "APT::Install-Recommends \"false\";\nAPT::Install-Suggests \"false\";\n");
-                } catch (Exception e) {
-                    OutputLogger.warning("Không thể ghi cấu hình tối ưu APT.");
-                }
-            }
-        }
+        LaunchConfig chosen = negotiateLaunchConfig(
+                prootExe, resolvedRootfs, shellPath, profile, isTermuxNativeProot,
+                prootTmpDir, l2sDir, useLink2Symlink, useSysvIpc, useKillOnExit,
+                ConfigManager.get("proot-seccomp", "auto"));
 
-        // ==========================================
-        // [AUTO-PATCH] for alpine (musl libc Java libjli.so + security perms fix)
-        // ==========================================
-        if (rootfsDir.contains("alpine")) {
-            try {
-                // Tự động cấu hình dynamic linker musl để tìm thấy libjli.so của OpenJDK
-                StringBuilder ldBuilder = new StringBuilder(
-                        "/lib\n/usr/local/lib\n/usr/lib\n/usr/lib/jvm/default-jvm/lib/jli\n/usr/lib/jvm/default-jvm/lib\n");
-                File jvmDir = new File(resolvedRootfs, "usr/lib/jvm");
-                if (jvmDir.isDirectory()) {
-                    File[] jvms = jvmDir.listFiles();
-                    if (jvms != null) {
-                        for (File jvm : jvms) {
-                            if (jvm.isDirectory() && !"default-jvm".equals(jvm.getName())) {
-                                String base = "/usr/lib/jvm/" + jvm.getName();
-                                ldBuilder.append(base).append("/lib/jli\n")
-                                        .append(base).append("/lib\n");
-                            }
-                            // Đảm bảo thư mục policy/unlimited đọc được bình thường trong PRoot
-                            File policyUnlimited = new File(jvm, "conf/security/policy/unlimited");
-                            if (policyUnlimited.isDirectory()) {
-                                File confDir = new File(jvm, "conf");
-                                File secDir = new File(confDir, "security");
-                                File polDir = new File(secDir, "policy");
-                                for (File d : new File[]{confDir, secDir, polDir, policyUnlimited}) {
-                                    d.setReadable(true, false);
-                                    d.setExecutable(true, false);
-                                }
-                                File[] policyFiles = policyUnlimited.listFiles();
-                                if (policyFiles != null) {
-                                    for (File pf : policyFiles) {
-                                        pf.setReadable(true, false);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                File etcDir = new File(resolvedRootfs, "etc");
-                if (etcDir.exists()) {
-                    String[] arches = {"x86_64", "aarch64", "armhf", "armv7"};
-                    String ldPaths = ldBuilder.toString();
-                    for (String arch : arches) {
-                        File ldPathFile = new File(etcDir, "ld-musl-" + arch + ".path");
-                        java.nio.file.Files.writeString(ldPathFile.toPath(), ldPaths);
-                    }
-                }
-            } catch (Exception e) {
-                OutputLogger.warning("Không thể áp dụng bản vá tự động cho Alpine musl dynamic loader.");
-            }
-        }
-        // 1. Khởi tạo danh sách lệnh với các cờ (Options) của PRoot TRƯỚC
-        List<String> command = new ArrayList<>(Arrays.asList(
-                prootExe.getAbsolutePath(),
-                "-0",
-                "-r", resolvedRootfs.getAbsolutePath(),
-                "-w", "/root",
-                "-b", hostWorkspace + ":/workspace"
-        ));
+        List<String> command = buildProotBaseCommand(
+                prootExe, resolvedRootfs, baseDir.getAbsolutePath(), chosen.bindPaths,
+                useLink2Symlink, useSysvIpc, useKillOnExit);
 
-        // 2. Chèn các hệ thống tệp cốt lõi từ Host (CỰC KỲ QUAN TRỌNG CHO DOCKER / PROOT)
-        // JVM và musl libc bắt buộc cần /proc (để đọc /proc/self/exe tìm libjli.so) và /dev
-        String[] essentialBinds = {"/proc", "/dev", "/sys", "/dev/pts", "/dev/shm"};
-        for (String b : essentialBinds) {
-            File f = new File(b);
-            if (f.exists()) {
-                command.add("-b");
-                command.add(b + ":" + b);
-            }
-        }
-
-        // 3. Chèn tiếp các cấu hình mạng (Nếu có)
-        File resolvConf = new File("/etc/resolv.conf");
-        if (resolvConf.exists()) {
-            command.add("-b");
-            command.add("/etc/resolv.conf:/etc/resolv.conf");
-        }
-
-        // 4. [CHỐT HẠ]: Nạp đường dẫn Shell + Startup Commands (vẫn giữ phiên shell hoạt động)
         StartupScriptManager.clearRestartMarker();
         installRestartCommand(resolvedRootfs);
-        boolean hasStartupScript = StartupScriptManager.hasExecutableCommands();
+        appendShellEntryCommand(command, shellPath);
 
-        command.add(shellPath);
-
-        // ==========================================
-        // [TÍNH NĂNG MỚI]: STARTUP COMMANDS & ENTRYPOINT
-        // ==========================================
-        String startupCmd = ConfigManager.get("startup-command", "");
-        if (hasStartupScript || !startupCmd.isEmpty()) {
-            StringBuilder script = new StringBuilder();
-            if (hasStartupScript) {
-                OutputLogger.info("Đang chạy tệp lệnh khởi động: " + StartupScriptManager.STARTUP_FILE
-                        + " (" + StartupScriptManager.countExecutableLines() + " dòng lệnh)");
-                script.append("[ -f /workspace/").append(StartupScriptManager.STARTUP_FILE)
-                        .append(" ] && ").append(shellPath).append(" /workspace/")
-                        .append(StartupScriptManager.STARTUP_FILE).append("; ");
-            }
-            if (!startupCmd.isEmpty()) {
-                OutputLogger.info("Kích hoạt lệnh khởi động tự động (Entrypoint): " + startupCmd);
-                script.append(startupCmd);
-                if (hasStartupScript) {
-                    script.append("; exec ").append(shellPath);
-                }
-            } else {
-                script.append("exec ").append(shellPath);
-            }
-            command.add("-c");
-            command.add(script.toString());
-        }
-
-        // Khởi tạo Process Builder...
         ProcessBuilder pb = new ProcessBuilder(command);
         pb.directory(baseDir);
         if (interactive) {
@@ -202,35 +110,9 @@ public class ProotOrchestrator {
         } else {
             pb.redirectErrorStream(true);
         }
-
-        pb.environment().put("LC_ALL", "C.UTF-8");
-        pb.environment().put("LANG", "C.UTF-8");
-        pb.environment().put("TERM", "xterm-256color");
-        pb.environment().put("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
-        pb.environment().put("MJT_MODE", interactive ? "standalone" : "plugin");
-        pb.environment().put("PROOT_NO_SECCOMP", "1");
-
-        if (rootfsDir.contains("alpine")) {
-            StringBuilder ldEnv = new StringBuilder("/lib:/usr/local/lib:/usr/lib:/usr/lib/jvm/default-jvm/lib/jli:/usr/lib/jvm/default-jvm/lib");
-            File jvmDir = new File(resolvedRootfs, "usr/lib/jvm");
-            if (jvmDir.isDirectory()) {
-                File[] jvms = jvmDir.listFiles();
-                if (jvms != null) {
-                    for (File jvm : jvms) {
-                        if (jvm.isDirectory() && !"default-jvm".equals(jvm.getName())) {
-                            ldEnv.append(":/usr/lib/jvm/").append(jvm.getName()).append("/lib/jli")
-                                 .append(":/usr/lib/jvm/").append(jvm.getName()).append("/lib");
-                        }
-                    }
-                }
-            }
-            pb.environment().put("LD_LIBRARY_PATH", ldEnv.toString());
-        }
-
-        boolean disableInteractive = ConfigManager.getBoolean("debian-frontend-noninteractive", true);
-        if (disableInteractive && (rootfsDir.contains("ubuntu") || rootfsDir.contains("debian"))) {
-            pb.environment().put("DEBIAN_FRONTEND", "noninteractive");
-        }
+        configureEnvironment(pb.environment(), profile, isTermuxNativeProot,
+                rootfsDir, resolvedRootfs, prootTmpDir, useLink2Symlink ? l2sDir : null,
+                chosen.disableSeccomp, interactive);
 
         Process started = pb.start();
         synchronized (this) {
@@ -274,7 +156,6 @@ public class ProotOrchestrator {
 
         OutputLogger.success("Đã truy cập thành công! Bàn giao Terminal cho Kernel ảo...\n");
 
-        // Treo luồng gọi để chờ phiên Linux kết thúc (khi người dùng gõ 'exit' hoặc plugin disable)
         started.waitFor();
         if (outputPump != null) {
             try {
@@ -290,6 +171,420 @@ public class ProotOrchestrator {
         }
 
         OutputLogger.info("Phiên làm việc kết thúc. Đã đóng gói và giải phóng vùng nhớ ảo.");
+    }
+
+    public static ProotCapabilities parseCapabilitiesFromHelp(String helpText) {
+        if (helpText == null || helpText.isEmpty()) {
+            return new ProotCapabilities(false, false, false);
+        }
+        String lower = helpText.toLowerCase(Locale.ROOT);
+        return new ProotCapabilities(
+                lower.contains("--link2symlink") || lower.contains("-l,"),
+                lower.contains("--sysvipc"),
+                lower.contains("--kill-on-exit"));
+    }
+
+    /**
+     * Quyết định cấu hình Seccomp ưu tiên theo từng loại môi trường và cấu hình người dùng.
+     */
+    public static boolean resolvePreferredDisableSeccomp(HostProfile profile, boolean isTermuxNativeProot,
+                                                         String seccompConfig) {
+        String cfg = seccompConfig == null ? "auto" : seccompConfig.trim().toLowerCase(Locale.ROOT);
+        if ("true".equals(cfg) || "on".equals(cfg) || "enabled".equals(cfg)) {
+            return false;
+        }
+        if ("false".equals(cfg) || "off".equals(cfg) || "disabled".equals(cfg)) {
+            return true;
+        }
+        // Termux PRoot bản native đã vá Android seccomp; bật seccomp trước để đạt tốc độ cao và tránh lệch syscall
+        if (profile.isTermux() && isTermuxNativeProot) {
+            return false;
+        }
+        // Container (Docker/Panel) hoặc static PRoot trên Android dễ đụng filter seccomp của kernel host
+        return true;
+    }
+
+    private LaunchConfig negotiateLaunchConfig(File prootExe, File resolvedRootfs, String shellPath,
+                                               HostProfile profile, boolean isTermuxNativeProot,
+                                               File prootTmpDir, File l2sDir,
+                                               boolean useLink2Symlink, boolean useSysvIpc, boolean useKillOnExit,
+                                               String seccompConfig) throws IOException {
+        boolean preferredDisableSeccomp = resolvePreferredDisableSeccomp(profile, isTermuxNativeProot, seccompConfig);
+        List<String> fullBinds = collectBindMounts(profile, false);
+        List<String> minimalBinds = collectBindMounts(profile, true);
+
+        if (!profile.isLinuxKernel() || !resolvedRootfs.isDirectory()) {
+            return new LaunchConfig(fullBinds, preferredDisableSeccomp);
+        }
+
+        boolean explicitSeccomp = !"auto".equalsIgnoreCase(seccompConfig == null ? "auto" : seccompConfig.trim());
+        List<LaunchConfig> candidates = new ArrayList<>();
+        candidates.add(new LaunchConfig(fullBinds, preferredDisableSeccomp));
+        if (!explicitSeccomp) {
+            candidates.add(new LaunchConfig(fullBinds, !preferredDisableSeccomp));
+        }
+        if (minimalBinds.size() < fullBinds.size()) {
+            candidates.add(new LaunchConfig(minimalBinds, preferredDisableSeccomp));
+            if (!explicitSeccomp) {
+                candidates.add(new LaunchConfig(minimalBinds, !preferredDisableSeccomp));
+            }
+        }
+
+        StringBuilder lastFailure = new StringBuilder();
+        for (int i = 0; i < candidates.size(); i++) {
+            LaunchConfig candidate = candidates.get(i);
+            String probeError = runProotSmokeTest(prootExe, resolvedRootfs, shellPath, profile,
+                    isTermuxNativeProot, prootTmpDir, l2sDir,
+                    useLink2Symlink, useSysvIpc, useKillOnExit, candidate);
+            if (probeError == null) {
+                if (i > 0) {
+                    OutputLogger.info("Đã tự động chọn hồ sơ PRoot tương thích (Seccomp="
+                            + (!candidate.disableSeccomp ? "ON" : "OFF")
+                            + ", binds=" + candidate.bindPaths.size() + ").");
+                }
+                return candidate;
+            }
+            if (lastFailure.length() == 0) {
+                lastFailure.append(probeError);
+            }
+        }
+
+        OutputLogger.warning("Kiểm tra khởi chạy nhanh PRoot trả về lỗi (" + lastFailure.toString().trim()
+                + "). Tiếp tục chạy với cấu hình dự phòng...");
+        if (profile.isBaseDirNoExec()) {
+            OutputLogger.warning("Gợi ý Termux: chuyển file JAR khỏi /sdcard sang thư mục Home (~/) của Termux nếu gặp Permission denied.");
+        }
+        return candidates.get(0);
+    }
+
+    private String runProotSmokeTest(File prootExe, File resolvedRootfs, String shellPath,
+                                     HostProfile profile, boolean isTermuxNativeProot,
+                                     File prootTmpDir, File l2sDir,
+                                     boolean useLink2Symlink, boolean useSysvIpc, boolean useKillOnExit,
+                                     LaunchConfig config) {
+        try {
+            List<String> cmd = buildProotBaseCommand(
+                    prootExe, resolvedRootfs, MjtPaths.getBaseDir().getAbsolutePath(),
+                    config.bindPaths, useLink2Symlink, useSysvIpc, useKillOnExit);
+            cmd.add(shellPath);
+            cmd.add("-c");
+            cmd.add("true");
+
+            ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true);
+            pb.directory(MjtPaths.getBaseDir());
+            configureEnvironment(pb.environment(), profile, isTermuxNativeProot,
+                    resolvedRootfs.getName(), resolvedRootfs, prootTmpDir,
+                    useLink2Symlink ? l2sDir : null, config.disableSeccomp, true);
+
+            Process p = pb.start();
+            StringBuilder out = new StringBuilder();
+            try (BufferedReader r = new BufferedReader(
+                    new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    if (out.length() < 600) {
+                        out.append(line).append(' ');
+                    }
+                }
+            }
+            if (!p.waitFor(8, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                return "Timeout (seccomp=" + (!config.disableSeccomp) + ")";
+            }
+            if (p.exitValue() == 0) {
+                return null;
+            }
+            return "exit=" + p.exitValue() + (out.length() > 0 ? " [" + out.toString().trim() + "]" : "");
+        } catch (Exception e) {
+            return e.getMessage();
+        }
+    }
+
+    private List<String> collectBindMounts(HostProfile profile, boolean minimalOnly) {
+        List<String> binds = new ArrayList<>();
+        String[] candidates = minimalOnly
+                ? new String[]{"/proc", "/dev"}
+                : new String[]{"/proc", "/dev", "/sys", "/dev/pts", "/dev/shm"};
+
+        for (String b : candidates) {
+            File f = new File(b);
+            if (f.exists()) {
+                binds.add(b + ":" + b);
+            }
+        }
+        File resolvConf = new File("/etc/resolv.conf");
+        if (resolvConf.exists() && Files.isReadable(resolvConf.toPath()) && resolvConf.length() > 0) {
+            binds.add("/etc/resolv.conf:/etc/resolv.conf");
+        }
+        return binds;
+    }
+
+    private List<String> buildProotBaseCommand(File prootExe, File resolvedRootfs, String hostWorkspace,
+                                               List<String> bindPaths,
+                                               boolean useLink2Symlink, boolean useSysvIpc, boolean useKillOnExit) {
+        List<String> command = new ArrayList<>();
+        command.add(prootExe.getAbsolutePath());
+        if (useLink2Symlink) {
+            command.add("--link2symlink");
+        }
+        if (useSysvIpc) {
+            command.add("--sysvipc");
+        }
+        if (useKillOnExit) {
+            command.add("--kill-on-exit");
+        }
+        command.add("-0");
+        command.add("-r");
+        command.add(resolvedRootfs.getAbsolutePath());
+        command.add("-w");
+        command.add("/root");
+        command.add("-b");
+        command.add(hostWorkspace + ":/workspace");
+        for (String b : bindPaths) {
+            command.add("-b");
+            command.add(b);
+        }
+        return command;
+    }
+
+    private void appendShellEntryCommand(List<String> command, String shellPath) {
+        boolean hasStartupScript = StartupScriptManager.hasExecutableCommands();
+        command.add(shellPath);
+
+        String startupCmd = ConfigManager.get("startup-command", "");
+        if (hasStartupScript || !startupCmd.isEmpty()) {
+            StringBuilder script = new StringBuilder();
+            if (hasStartupScript) {
+                OutputLogger.info("Đang chạy tệp lệnh khởi động: " + StartupScriptManager.STARTUP_FILE
+                        + " (" + StartupScriptManager.countExecutableLines() + " dòng lệnh)");
+                script.append("[ -f /workspace/").append(StartupScriptManager.STARTUP_FILE)
+                        .append(" ] && ").append(shellPath).append(" /workspace/")
+                        .append(StartupScriptManager.STARTUP_FILE).append("; ");
+            }
+            if (!startupCmd.isEmpty()) {
+                OutputLogger.info("Kích hoạt lệnh khởi động tự động (Entrypoint): " + startupCmd);
+                script.append(startupCmd);
+                if (hasStartupScript) {
+                    script.append("; exec ").append(shellPath);
+                }
+            } else {
+                script.append("exec ").append(shellPath);
+            }
+            command.add("-c");
+            command.add(script.toString());
+        }
+    }
+
+    private File prepareGuestDirectories(File resolvedRootfs) {
+        File l2sDir = new File(resolvedRootfs, ".l2s");
+        if (!resolvedRootfs.isDirectory()) {
+            return l2sDir;
+        }
+        File guestRoot = new File(resolvedRootfs, "root");
+        if (!guestRoot.exists()) {
+            guestRoot.mkdirs();
+        }
+        File guestTmp = new File(resolvedRootfs, "tmp");
+        guestTmp.mkdirs();
+        guestTmp.setReadable(true, false);
+        guestTmp.setWritable(true, false);
+        guestTmp.setExecutable(true, false);
+
+        File guestDevShm = new File(resolvedRootfs, "dev/shm");
+        guestDevShm.mkdirs();
+        guestDevShm.setReadable(true, false);
+        guestDevShm.setWritable(true, false);
+        guestDevShm.setExecutable(true, false);
+
+        l2sDir.mkdirs();
+        seedGuestNetworkFiles(resolvedRootfs);
+        return l2sDir;
+    }
+
+    private void seedGuestNetworkFiles(File resolvedRootfs) {
+        File etcDir = new File(resolvedRootfs, "etc");
+        if (!etcDir.isDirectory()) {
+            return;
+        }
+        File guestResolv = new File(etcDir, "resolv.conf");
+        try {
+            if (!guestResolv.exists() || guestResolv.length() == 0) {
+                Files.writeString(guestResolv.toPath(),
+                        "nameserver 8.8.8.8\nnameserver 1.1.1.1\n", StandardCharsets.UTF_8);
+            }
+        } catch (IOException ignored) {
+        }
+        File guestHosts = new File(etcDir, "hosts");
+        try {
+            if (!guestHosts.exists() || guestHosts.length() == 0) {
+                Files.writeString(guestHosts.toPath(),
+                        "127.0.0.1 localhost\n::1 localhost\n", StandardCharsets.UTF_8);
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void applyDistroRuntimePatches(String rootfsDir, File resolvedRootfs) {
+        if (!resolvedRootfs.isDirectory()) {
+            return;
+        }
+        if (rootfsDir.contains("ubuntu") || rootfsDir.contains("debian")) {
+            File ucfDir = new File(resolvedRootfs, "var/lib/ucf");
+            if (!ucfDir.exists()) {
+                ucfDir.mkdirs();
+            }
+            ucfDir.setWritable(true, false);
+
+            File aptConfDir = new File(resolvedRootfs, "etc/apt/apt.conf.d");
+            if (aptConfDir.exists()) {
+                try {
+                    File aptOptimize = new File(aptConfDir, "99-mjt-optimize");
+                    Files.writeString(aptOptimize.toPath(),
+                            "APT::Install-Recommends \"false\";\nAPT::Install-Suggests \"false\";\n");
+                } catch (Exception e) {
+                    OutputLogger.warning("Không thể ghi cấu hình tối ưu APT.");
+                }
+            }
+        }
+
+        if (rootfsDir.contains("alpine")) {
+            try {
+                StringBuilder ldBuilder = new StringBuilder(
+                        "/lib\n/usr/local/lib\n/usr/lib\n/usr/lib/jvm/default-jvm/lib/jli\n/usr/lib/jvm/default-jvm/lib\n");
+                File jvmDir = new File(resolvedRootfs, "usr/lib/jvm");
+                if (jvmDir.isDirectory()) {
+                    File[] jvms = jvmDir.listFiles();
+                    if (jvms != null) {
+                        for (File jvm : jvms) {
+                            if (jvm.isDirectory() && !"default-jvm".equals(jvm.getName())) {
+                                String base = "/usr/lib/jvm/" + jvm.getName();
+                                ldBuilder.append(base).append("/lib/jli\n")
+                                        .append(base).append("/lib\n");
+                            }
+                            fixJvmSecurityPolicyPermissions(jvm);
+                        }
+                    }
+                }
+                File etcDir = new File(resolvedRootfs, "etc");
+                if (etcDir.exists()) {
+                    String[] arches = {"x86_64", "aarch64", "armhf", "armv7", "x86"};
+                    String ldPaths = ldBuilder.toString();
+                    for (String arch : arches) {
+                        File ldPathFile = new File(etcDir, "ld-musl-" + arch + ".path");
+                        Files.writeString(ldPathFile.toPath(), ldPaths);
+                    }
+                }
+            } catch (Exception e) {
+                OutputLogger.warning("Không thể áp dụng bản vá tự động cho Alpine musl dynamic loader.");
+            }
+        }
+    }
+
+    private void fixJvmSecurityPolicyPermissions(File jvm) {
+        File policyUnlimited = new File(jvm, "conf/security/policy/unlimited");
+        if (!policyUnlimited.isDirectory()) {
+            return;
+        }
+        File confDir = new File(jvm, "conf");
+        File secDir = new File(confDir, "security");
+        File polDir = new File(secDir, "policy");
+        for (File d : new File[]{confDir, secDir, polDir, policyUnlimited}) {
+            d.setReadable(true, false);
+            d.setExecutable(true, false);
+        }
+        File[] policyFiles = policyUnlimited.listFiles();
+        if (policyFiles != null) {
+            for (File pf : policyFiles) {
+                pf.setReadable(true, false);
+            }
+        }
+    }
+
+    private void configureEnvironment(Map<String, String> env, HostProfile profile, boolean isTermuxNativeProot,
+                                      String rootfsDir, File resolvedRootfs, File prootTmpDir,
+                                      File l2sDir, boolean disableSeccomp, boolean interactive) {
+        // Loại bỏ LD_PRELOAD (VD: libtermux-exec.so trên Termux) để không làm lỗi execve trong PRoot guest
+        env.remove("LD_PRELOAD");
+        if (!isTermuxNativeProot) {
+            env.remove("PROOT_LOADER");
+            env.remove("PROOT_LOADER_32");
+        } else {
+            String prefix = profile.getTermuxPrefix();
+            if (prefix != null && !prefix.isEmpty() && new File(prefix, "libexec/proot/loader").isFile()) {
+                env.put("PROOT_LOADER", prefix + "/libexec/proot/loader");
+            }
+        }
+
+        if (prootTmpDir != null) {
+            env.put("PROOT_TMP_DIR", prootTmpDir.getAbsolutePath());
+        }
+        if (l2sDir != null) {
+            env.put("PROOT_L2S_DIR", l2sDir.getAbsolutePath());
+        }
+
+        if (disableSeccomp) {
+            env.put("PROOT_NO_SECCOMP", "1");
+        } else {
+            env.remove("PROOT_NO_SECCOMP");
+        }
+
+        env.put("LC_ALL", "C.UTF-8");
+        env.put("LANG", "C.UTF-8");
+        env.put("TERM", "xterm-256color");
+        env.put("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
+        env.put("MJT_MODE", interactive ? "standalone" : "plugin");
+
+        if (rootfsDir.contains("alpine")) {
+            StringBuilder ldEnv = new StringBuilder(
+                    "/lib:/usr/local/lib:/usr/lib:/usr/lib/jvm/default-jvm/lib/jli:/usr/lib/jvm/default-jvm/lib");
+            File jvmDir = new File(resolvedRootfs, "usr/lib/jvm");
+            if (jvmDir.isDirectory()) {
+                File[] jvms = jvmDir.listFiles();
+                if (jvms != null) {
+                    for (File jvm : jvms) {
+                        if (jvm.isDirectory() && !"default-jvm".equals(jvm.getName())) {
+                            ldEnv.append(":/usr/lib/jvm/").append(jvm.getName()).append("/lib/jli")
+                                    .append(":/usr/lib/jvm/").append(jvm.getName()).append("/lib");
+                        }
+                    }
+                }
+            }
+            env.put("LD_LIBRARY_PATH", ldEnv.toString());
+        }
+
+        boolean disableInteractive = ConfigManager.getBoolean("debian-frontend-noninteractive", true);
+        if (disableInteractive && (rootfsDir.contains("ubuntu") || rootfsDir.contains("debian"))) {
+            env.put("DEBIAN_FRONTEND", "noninteractive");
+        }
+    }
+
+    private boolean isTermuxNativeBinary(File prootExe, HostProfile profile) {
+        String path = prootExe.getAbsolutePath();
+        String prefix = profile.getTermuxPrefix();
+        return (!prefix.isEmpty() && path.startsWith(prefix)) || path.contains("com.termux/files/usr/bin/proot");
+    }
+
+    private String queryProotHelp(File prootExe) {
+        try {
+            ProcessBuilder pb = new ProcessBuilder(prootExe.getAbsolutePath(), "--help")
+                    .redirectErrorStream(true);
+            pb.environment().remove("LD_PRELOAD");
+            Process proc = pb.start();
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader r = new BufferedReader(
+                    new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    sb.append(line).append('\n');
+                }
+            }
+            if (!proc.waitFor(3, TimeUnit.SECONDS)) {
+                proc.destroyForcibly();
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     /**

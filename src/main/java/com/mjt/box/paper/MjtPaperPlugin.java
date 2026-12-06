@@ -1,6 +1,7 @@
 package com.mjt.box.paper;
 
 import com.mjt.box.ServerMain;
+import com.mjt.box.boot.HardwareProber;
 import com.mjt.box.config.ConfigManager;
 import com.mjt.box.config.MjtPaths;
 import com.mjt.box.config.StartupScriptManager;
@@ -65,6 +66,7 @@ public class MjtPaperPlugin extends JavaPlugin {
         this.shuttingDown = false;
         initPathsAndLogger();
         ConfigManager.loadConfig();
+        HardwareProber.verifyHostEnvironment();
         StartupScriptManager.ensureStartupFile();
 
         PluginCommand mjtCmd = getCommand("mjt");
@@ -437,6 +439,7 @@ public class MjtPaperPlugin extends JavaPlugin {
         int startupLines = StartupScriptManager.countExecutableLines();
 
         sender.sendMessage("=== MJT Box Plugin v" + version + " ===");
+        sender.sendMessage("- Môi trường: " + HardwareProber.probeHost().describeSummary());
         sender.sendMessage("- Thư mục dữ liệu: " + MjtPaths.getBaseDir().getPath());
         sender.sendMessage("- Tệp khởi động: " + StartupScriptManager.getStartupFile().getPath()
                 + " (" + startupLines + " dòng lệnh)");
