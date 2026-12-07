@@ -353,7 +353,7 @@ public class ProtocolSniffer {
 
     public static String extractHttpPath(byte[] data, int length) {
         try {
-            String text = new String(data, 0, Math.min(length, 1024), StandardCharsets.US_ASCII);
+            String text = new String(data, 0, Math.min(length, 2048), StandardCharsets.US_ASCII);
             int firstLineEnd = text.indexOf("\r\n");
             if (firstLineEnd == -1)
                 firstLineEnd = text.indexOf('\n');
@@ -365,6 +365,184 @@ public class ProtocolSniffer {
                 }
             }
         } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    public static boolean isWebSocketUpgrade(byte[] data, int length) {
+        if (data == null || length < 16) {
+            return false;
+        }
+        String text = new String(data, 0, Math.min(length, 4096), StandardCharsets.ISO_8859_1)
+                .toLowerCase(Locale.ROOT);
+        int headerEnd = text.indexOf("\r\n\r\n");
+        if (headerEnd < 0) {
+            headerEnd = text.indexOf("\n\n");
+        }
+        String head = headerEnd > 0 ? text.substring(0, headerEnd) : text;
+        for (String line : head.split("\r?\n")) {
+            if (line.trim().startsWith("upgrade:") && line.toLowerCase(Locale.ROOT).contains("websocket")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Viết lại URI mục tiêu của HTTP request (giữ nguyên phần body nhị phân phía sau),
+     * chèn X-Forwarded-Prefix và đặt Connection: close nếu không phải WebSocket Upgrade.
+     */
+    public static byte[] rewriteHttpRequest(byte[] data, String newTargetUri, String forwardedPrefix,
+                                            boolean forceConnectionClose) {
+        if (data == null || data.length < 4) {
+            return data;
+        }
+        int[] endInfo = findHttpHeaderEnd(data);
+        if (endInfo == null) {
+            return data;
+        }
+        int headerEnd = endInfo[0];
+        String headerText = new String(data, 0, headerEnd, StandardCharsets.ISO_8859_1);
+        String eol = headerText.contains("\r\n") ? "\r\n" : "\n";
+        String[] lines = headerText.split("\r?\n", -1);
+        if (lines.length == 0) {
+            return data;
+        }
+
+        StringBuilder rebuilt = new StringBuilder(headerEnd + 96);
+        String reqLine = lines[0];
+        if (newTargetUri != null && !newTargetUri.isEmpty()) {
+            int sp1 = reqLine.indexOf(' ');
+            int sp2 = sp1 >= 0 ? reqLine.indexOf(' ', sp1 + 1) : -1;
+            if (sp1 >= 0 && sp2 > sp1) {
+                rebuilt.append(reqLine, 0, sp1 + 1)
+                        .append(newTargetUri)
+                        .append(reqLine.substring(sp2));
+            } else {
+                rebuilt.append(reqLine);
+            }
+        } else {
+            rebuilt.append(reqLine);
+        }
+
+        boolean hasForwardedPrefix = false;
+        for (int i = 1; i < lines.length; i++) {
+            String line = lines[i];
+            if (line.isEmpty() && i == lines.length - 1) {
+                continue;
+            }
+            String lower = line.toLowerCase(Locale.ROOT);
+            if (forceConnectionClose && lower.startsWith("connection:")) {
+                if (!lower.contains("upgrade")) {
+                    continue;
+                }
+            }
+            if (lower.startsWith("x-forwarded-prefix:")) {
+                hasForwardedPrefix = true;
+            }
+            rebuilt.append(eol).append(line);
+        }
+
+        if (!hasForwardedPrefix && forwardedPrefix != null && !forwardedPrefix.isEmpty()) {
+            rebuilt.append(eol).append("X-Forwarded-Prefix: ").append(forwardedPrefix);
+        }
+        if (forceConnectionClose) {
+            rebuilt.append(eol).append("Connection: close");
+        }
+
+        byte[] newHeaderBytes = rebuilt.toString().getBytes(StandardCharsets.ISO_8859_1);
+        int bodyOffset = headerEnd; // giữ nguyên cả \r\n\r\n + body gốc phía sau
+        int remaining = data.length - bodyOffset;
+        byte[] result = new byte[newHeaderBytes.length + remaining];
+        System.arraycopy(newHeaderBytes, 0, result, 0, newHeaderBytes.length);
+        System.arraycopy(data, bodyOffset, result, newHeaderBytes.length, remaining);
+        return result;
+    }
+
+    /**
+     * Viết lại header phản hồi HTTP (chèn lại tiền tố dịch vụ vào Location chuyển hướng nội bộ
+     * và đặt Connection: close nếu không phải 101 Switching Protocols).
+     */
+    public static byte[] rewriteHttpResponse(byte[] data, String servicePrefix, boolean forceConnectionClose) {
+        if (data == null || data.length < 10) {
+            return data;
+        }
+        String checkPrefix = new String(data, 0, Math.min(data.length, 5), StandardCharsets.US_ASCII);
+        if (!"HTTP/".equals(checkPrefix)) {
+            return data;
+        }
+        int status = parseHttpStatusCode(data, data.length);
+        if (status == 101) {
+            return data;
+        }
+        int[] endInfo = findHttpHeaderEnd(data);
+        if (endInfo == null) {
+            return data;
+        }
+        int headerEnd = endInfo[0];
+        String headerText = new String(data, 0, headerEnd, StandardCharsets.ISO_8859_1);
+        String eol = headerText.contains("\r\n") ? "\r\n" : "\n";
+        String[] lines = headerText.split("\r?\n", -1);
+        if (lines.length == 0) {
+            return data;
+        }
+
+        String normPrefix = null;
+        if (servicePrefix != null && !servicePrefix.trim().isEmpty()) {
+            normPrefix = servicePrefix.trim();
+            if (!normPrefix.startsWith("/")) {
+                normPrefix = "/" + normPrefix;
+            }
+            if (normPrefix.length() > 1 && normPrefix.endsWith("/")) {
+                normPrefix = normPrefix.substring(0, normPrefix.length() - 1);
+            }
+        }
+
+        StringBuilder rebuilt = new StringBuilder(headerEnd + 64);
+        rebuilt.append(lines[0]);
+        for (int i = 1; i < lines.length; i++) {
+            String line = lines[i];
+            if (line.isEmpty() && i == lines.length - 1) {
+                continue;
+            }
+            String lower = line.toLowerCase(Locale.ROOT);
+            if (forceConnectionClose && lower.startsWith("connection:")) {
+                continue;
+            }
+            if (normPrefix != null && lower.startsWith("location:")) {
+                String loc = line.substring(9).trim();
+                if (loc.startsWith("/") && !loc.startsWith("//")) {
+                    String lowerLoc = loc.toLowerCase(Locale.ROOT);
+                    String lowerPref = normPrefix.toLowerCase(Locale.ROOT);
+                    if (!lowerLoc.equals(lowerPref) && !lowerLoc.startsWith(lowerPref + "/")) {
+                        line = "Location: " + normPrefix + loc;
+                    }
+                }
+            }
+            rebuilt.append(eol).append(line);
+        }
+        if (forceConnectionClose) {
+            rebuilt.append(eol).append("Connection: close");
+        }
+
+        byte[] newHeaderBytes = rebuilt.toString().getBytes(StandardCharsets.ISO_8859_1);
+        int remaining = data.length - headerEnd;
+        byte[] result = new byte[newHeaderBytes.length + remaining];
+        System.arraycopy(newHeaderBytes, 0, result, 0, newHeaderBytes.length);
+        System.arraycopy(data, headerEnd, result, newHeaderBytes.length, remaining);
+        return result;
+    }
+
+    private static int[] findHttpHeaderEnd(byte[] data) {
+        for (int i = 0; i < data.length - 1; i++) {
+            if (i + 3 < data.length
+                    && data[i] == '\r' && data[i + 1] == '\n'
+                    && data[i + 2] == '\r' && data[i + 3] == '\n') {
+                return new int[]{i, 4};
+            }
+            if (data[i] == '\n' && data[i + 1] == '\n') {
+                return new int[]{i, 2};
+            }
         }
         return null;
     }

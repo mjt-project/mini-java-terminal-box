@@ -8,6 +8,7 @@ import com.mjt.box.network.NetworkConfig;
 import com.mjt.box.network.ServiceEndpoint;
 import com.mjt.box.network.SimpleJsonParser;
 import com.mjt.box.network.VirtualNetworkManager;
+import com.sun.net.httpserver.HttpServer;
 import org.apache.sshd.client.SshClient;
 import org.apache.sshd.client.channel.ChannelShell;
 import org.apache.sshd.client.channel.ClientChannel;
@@ -559,6 +560,352 @@ class ServiceIntegrationTest {
             assertNotNull(ps1);
             assertTrue(ps1.startsWith("admin@node11.zampto.net:"),
                     "Unexpected POSIX PS1: " + ps1);
+        }
+    }
+
+    @Test
+    void routesTcpWebPortByServiceNameAndConfiguredPath() throws Exception {
+        MjtPaths.init(tempDir.toFile());
+        Files.createDirectories(tempDir.resolve("config"));
+
+        // Backend 1 (Example_1): serves /home, /about, /about/team
+        HttpServer exampleBackend = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        exampleBackend.createContext("/home", ex -> {
+            String resp = "HOME_OK:" + ex.getRequestURI();
+            byte[] b = resp.getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(200, b.length);
+            try (var os = ex.getResponseBody()) { os.write(b); }
+        });
+        exampleBackend.createContext("/about", ex -> {
+            String resp = "ABOUT_OK:" + ex.getRequestURI();
+            byte[] b = resp.getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(200, b.length);
+            try (var os = ex.getResponseBody()) { os.write(b); }
+        });
+        exampleBackend.start();
+
+        // Backend 2 (vscode): serves / (plus /login redirect test on /vscode/redir)
+        HttpServer vscodeBackend = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        vscodeBackend.createContext("/", ex -> {
+            String p = ex.getRequestURI().getPath();
+            if ("/vscode/redir".equals(p)) {
+                ex.getResponseHeaders().add("Location", "/login");
+                ex.sendResponseHeaders(302, -1);
+                ex.close();
+                return;
+            }
+            if (!"/".equals(p) && !p.startsWith("/assets/")) {
+                byte[] nf = "404".getBytes(StandardCharsets.UTF_8);
+                ex.sendResponseHeaders(404, nf.length);
+                try (var os = ex.getResponseBody()) { os.write(nf); }
+                return;
+            }
+            String resp = "VSCODE_OK:" + ex.getRequestURI();
+            byte[] b = resp.getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(200, b.length);
+            try (var os = ex.getResponseBody()) { os.write(b); }
+        });
+        vscodeBackend.start();
+
+        int examplePort = exampleBackend.getAddress().getPort();
+        int vscodePort = vscodeBackend.getAddress().getPort();
+        int offlinePort = findFreePort();
+        int muxPort = findFreePort();
+
+        try {
+            Files.writeString(tempDir.resolve("config/service.conf"),
+                    "ssh-enable=false\nsftp-enable=false\nftp-enable=false\n", StandardCharsets.UTF_8);
+            Files.writeString(tempDir.resolve("config/network.json"),
+                    "{\n"
+                            + "  \"enabled\": true,\n"
+                            + "  \"bind_address\": \"127.0.0.1\",\n"
+                            + "  \"auto_reload\": false,\n"
+                            + "  \"smart_multiplexer\": {\n"
+                            + "    \"enabled\": true,\n"
+                            + "    \"listen_port\": " + muxPort + "\n"
+                            + "  },\n"
+                            + "  \"ai_assistant\": { \"enabled\": false },\n"
+                            + "  \"tcp\": {\n"
+                            + "    \"web_port\": {\n"
+                            + "      \"web_home\": {\n"
+                            + "        \"enabled\": true,\n"
+                            + "        \"web_main\": true,\n"
+                            + "        \"type\": \"tcp\",\n"
+                            + "        \"ip\": \"127.0.0.1\",\n"
+                            + "        \"listen_port\": " + examplePort + ",\n"
+                            + "        \"path\": \"/home\"\n"
+                            + "      },\n"
+                            + "      \"web_about\": {\n"
+                            + "        \"enabled\": true,\n"
+                            + "        \"web_main\": false,\n"
+                            + "        \"type\": \"tcp\",\n"
+                            + "        \"listen_port\": \"auto\",\n"
+                            + "        \"path\": \"/about\"\n"
+                            + "      },\n"
+                            + "      \"vscode\": {\n"
+                            + "        \"enabled\": true,\n"
+                            + "        \"web_main\": false,\n"
+                            + "        \"type\": \"tcp\",\n"
+                            + "        \"ip\": \"127.0.0.1\",\n"
+                            + "        \"listen_port\": " + vscodePort + ",\n"
+                            + "        \"path\": \"/vscode\"\n"
+                            + "      },\n"
+                            + "      \"offline_app\": {\n"
+                            + "        \"enabled\": true,\n"
+                            + "        \"web_main\": false,\n"
+                            + "        \"type\": \"tcp\",\n"
+                            + "        \"ip\": \"127.0.0.1\",\n"
+                            + "        \"listen_port\": " + offlinePort + ",\n"
+                            + "        \"path\": \"/\"\n"
+                            + "      }\n"
+                            + "    }\n"
+                            + "  },\n"
+                            + "  \"udp\": {}\n"
+                            + "}\n",
+                    StandardCharsets.UTF_8);
+
+            serviceManager = new ServiceManager();
+            serviceManager.start();
+            networkManager = new VirtualNetworkManager(NetworkConfig.load(), serviceManager);
+            networkManager.start();
+            int port = networkManager.getActiveMultiplexerPort();
+
+            // 1. /vscode/ -> routes to vscode backend (automatically falls back from /vscode to / when app serves at root)
+            String r1 = sendRawHttpGet("127.0.0.1", port, "/vscode/?folder=/workspace");
+            assertTrue(r1.contains("VSCODE_OK:/?folder=/workspace"), "Expected vscode response, got: " + r1);
+
+            // 2. /web_home/ -> routes strictly to web_home backend at configured path /home
+            String r2 = sendRawHttpGet("127.0.0.1", port, "/web_home/");
+            assertTrue(r2.contains("HOME_OK:/home"), "Expected web_home response, got: " + r2);
+
+            // 3. /web_home/home/sub?x=1 -> full <service>/<path> format forwards /home/sub?x=1
+            String r3 = sendRawHttpGet("127.0.0.1", port, "/web_home/home/sub?x=1");
+            assertTrue(r3.contains("HOME_OK:/home/sub?x=1"), "Expected full path web_home response, got: " + r3);
+
+            // 4. /web_about/ and /web_about/about/team -> resolved via web_main auto port
+            String r4a = sendRawHttpGet("127.0.0.1", port, "/web_about/");
+            assertTrue(r4a.contains("ABOUT_OK:/about"), "Expected web_about response, got: " + r4a);
+            String r4b = sendRawHttpGet("127.0.0.1", port, "/web_about/about/team");
+            assertTrue(r4b.contains("ABOUT_OK:/about/team"), "Expected web_about subpath response, got: " + r4b);
+
+            // 5. Location header rewrite on redirect inside named service
+            String r5 = sendRawHttpGet("127.0.0.1", port, "/vscode/vscode/redir");
+            assertTrue(r5.contains("302") && r5.contains("Location: /vscode/login"),
+                    "Expected rewritten Location header, got: " + r5);
+
+            // 6. Offline named service returns 502 instead of leaking to web_home
+            String r6 = sendRawHttpGet("127.0.0.1", port, "/offline_app/");
+            assertTrue(r6.contains("502 Bad Gateway") && !r6.contains("HOME_OK"),
+                    "Expected isolated 502 Bad Gateway, got: " + r6);
+        } finally {
+            exampleBackend.stop(0);
+            vscodeBackend.stop(0);
+        }
+    }
+
+    @Test
+    void routesGroupedTcpWebWithDuplicateKeysWebMainRedirectAndNotFound() throws Exception {
+        MjtPaths.init(tempDir.toFile());
+        Files.createDirectories(tempDir.resolve("config"));
+
+        // Backend 1 (port1 ~ 8081): chỉ phục vụ "/"
+        HttpServer webMainBackend = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        webMainBackend.createContext("/", ex -> {
+            String path = ex.getRequestURI().getPath();
+            if (!"/".equals(path)) {
+                byte[] nf = "404".getBytes(StandardCharsets.UTF_8);
+                ex.sendResponseHeaders(404, nf.length);
+                try (var os = ex.getResponseBody()) { os.write(nf); }
+                return;
+            }
+            String resp = "WEB_MAIN_8081:" + ex.getRequestURI();
+            byte[] b = resp.getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(200, b.length);
+            try (var os = ex.getResponseBody()) { os.write(b); }
+        });
+        webMainBackend.start();
+
+        // Backend 2 (port2 ~ 8083): phục vụ "/about"
+        HttpServer aboutBackend = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        aboutBackend.createContext("/about", ex -> {
+            String resp = "SUB_ABOUT_8083:" + ex.getRequestURI();
+            byte[] b = resp.getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(200, b.length);
+            try (var os = ex.getResponseBody()) { os.write(b); }
+        });
+        aboutBackend.start();
+
+        // Backend 3 (vscode ~ 3000): phục vụ "/"
+        HttpServer vscodeBackend = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        vscodeBackend.createContext("/", ex -> {
+            String resp = "VSCODE_ROOT:" + ex.getRequestURI();
+            byte[] b = resp.getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(200, b.length);
+            try (var os = ex.getResponseBody()) { os.write(b); }
+        });
+        vscodeBackend.start();
+
+        int port8081 = webMainBackend.getAddress().getPort();
+        int port8083 = aboutBackend.getAddress().getPort();
+        int port3000 = vscodeBackend.getAddress().getPort();
+        int muxPort = findFreePort();
+
+        try {
+            Files.writeString(tempDir.resolve("config/service.conf"),
+                    "ssh-enable=false\nsftp-enable=false\nftp-enable=false\n", StandardCharsets.UTF_8);
+            Files.writeString(tempDir.resolve("config/network.json"),
+                    "{\n"
+                            + "  \"enabled\": true,\n"
+                            + "  \"bind_address\": \"127.0.0.1\",\n"
+                            + "  \"auto_reload\": false,\n"
+                            + "  \"smart_multiplexer\": {\n"
+                            + "    \"enabled\": true,\n"
+                            + "    \"listen_port\": " + muxPort + "\n"
+                            + "  },\n"
+                            + "  \"ai_assistant\": { \"enabled\": false },\n"
+                            + "  \"tcp\": {\n"
+                            + "    \"web_a\": {\n"
+                            + "      \"sub_weba\": {\n"
+                            + "        \"enabled\": true,\n"
+                            + "        \"web_main\": true, # ONLY one web is Webmain of this web service\n"
+                            + "        \"type\": \"tcp\",\n"
+                            + "        \"ip\": \"127.0.0.1\",\n"
+                            + "        \"listen_port\": " + port8081 + ",\n"
+                            + "        \"path\": \"/\"\n"
+                            + "      },\n"
+                            + "      \"sub_weba\": {\n"
+                            + "        \"enabled\": false,\n"
+                            + "        \"type\": \"tcp\",\n"
+                            + "        \"ip\": \"127.0.0.1\",\n"
+                            + "        \"listen_port\": " + port8081 + ",\n"
+                            + "        \"path\": \"/about\"\n"
+                            + "      },\n"
+                            + "      \"sub_weba\": {\n"
+                            + "        \"enabled\": true,\n"
+                            + "        \"type\": \"tcp\",\n"
+                            + "        \"ip\": \"127.0.0.1\",\n"
+                            + "        \"listen_port\": " + port8083 + ",\n"
+                            + "        \"path\": \"/about\"\n"
+                            + "      }\n"
+                            + "      \"about\": {\n"
+                            + "        \"enabled\": true,\n"
+                            + "        \"web_main\": false,\n"
+                            + "        \"type\": \"tcp\",\n"
+                            + "        \"listen_port\": \"auto\", # equal with web_main port\n"
+                            + "        \"path\": \"/\"\n"
+                            + "      },\n"
+                            + "      \"disabled_sub\": {\n"
+                            + "        \"enabled\": false,\n"
+                            + "        \"type\": \"tcp\",\n"
+                            + "        \"listen_port\": \"auto\",\n"
+                            + "        \"path\": \"/\"\n"
+                            + "      },\n"
+                            + "      \"forced_404\": {\n"
+                            + "        \"enabled\": true,\n"
+                            + "        \"type\": \"tcp\",\n"
+                            + "        \"listen_port\": \"auto\",\n"
+                            + "        \"path\": \"/404\"\n"
+                            + "      }\n"
+                            + "    },\n"
+                            + "    \"disabled_group\": {\n"
+                            + "      \"enabled\": false,\n"
+                            + "      \"index\": {\n"
+                            + "        \"enabled\": true,\n"
+                            + "        \"web_main\": true,\n"
+                            + "        \"type\": \"tcp\",\n"
+                            + "        \"ip\": \"127.0.0.1\",\n"
+                            + "        \"listen_port\": " + port8081 + ",\n"
+                            + "        \"path\": \"/\"\n"
+                            + "      }\n"
+                            + "    },\n"
+                            + "    \"vscode\": {\n"
+                            + "      \"enabled\": true,\n"
+                            + "      \"web_main\": false,\n"
+                            + "      \"type\": \"tcp\",\n"
+                            + "      \"ip\": \"127.0.0.1\",\n"
+                            + "      \"listen_port\": " + port3000 + ",\n"
+                            + "      \"path\": \"/\"\n"
+                            + "    },\n"
+                            + "    \"disabled_vscode\": {\n"
+                            + "      \"enabled\": false,\n"
+                            + "      \"web_main\": false,\n"
+                            + "      \"type\": \"tcp\",\n"
+                            + "      \"ip\": \"127.0.0.1\",\n"
+                            + "      \"listen_port\": " + port3000 + ",\n"
+                            + "      \"path\": \"/\"\n"
+                            + "    }\n"
+                            + "  },\n"
+                            + "  \"udp\": {}\n"
+                            + "}\n",
+                    StandardCharsets.UTF_8);
+
+            serviceManager = new ServiceManager();
+            serviceManager.start();
+            networkManager = new VirtualNetworkManager(NetworkConfig.load(), serviceManager);
+            networkManager.start();
+            int port = networkManager.getActiveMultiplexerPort();
+
+            // 1. /web_a/ -> 302 redirect sang /web_a/sub_weba (web_main=true)
+            String rGroupRoot = sendRawHttpGet("127.0.0.1", port, "/web_a/");
+            assertTrue(rGroupRoot.contains("302") && rGroupRoot.contains("Location: /web_a/sub_weba"),
+                    "Expected 302 redirect to /web_a/sub_weba, got: " + rGroupRoot);
+
+            // 2. /web_a/sub_weba -> phục vụ trang web_main (port 8081 path /)
+            String rSubMain = sendRawHttpGet("127.0.0.1", port, "/web_a/sub_weba");
+            assertTrue(rSubMain.contains("WEB_MAIN_8081:/"),
+                    "Expected WEB_MAIN_8081:/, got: " + rSubMain);
+
+            // 3. /web_a/sub_weba/about -> bỏ qua bản ghi enabled=false (8081) và chọn bản ghi trùng tên (8083) path=/about
+            String rSubAbout = sendRawHttpGet("127.0.0.1", port, "/web_a/sub_weba/about");
+            assertTrue(rSubAbout.contains("SUB_ABOUT_8083:/about"),
+                    "Expected SUB_ABOUT_8083:/about, got: " + rSubAbout);
+
+            // 4. /web_a/about -> kế thừa cổng 8081 của web_main nhờ listen_port="auto"
+            String rAutoAbout = sendRawHttpGet("127.0.0.1", port, "/web_a/about");
+            assertTrue(rAutoAbout.contains("WEB_MAIN_8081:/"),
+                    "Expected auto port inherited from web_main, got: " + rAutoAbout);
+
+            // 5. /vscode/ -> định tuyến trực tiếp vào khối phẳng "vscode" trong "tcp"
+            String rVscode = sendRawHttpGet("127.0.0.1", port, "/vscode/?folder=/workspace");
+            assertTrue(rVscode.contains("VSCODE_ROOT:/?folder=/workspace"),
+                    "Expected VSCODE_ROOT:/?folder=/workspace, got: " + rVscode);
+
+            // 6. Các trường hợp bắt buộc trả về 404 Not Found: /, /404, sub_web disabled, path=/404, group disabled, leaf disabled
+            String rRoot = sendRawHttpGet("127.0.0.1", port, "/");
+            assertTrue(rRoot.contains("404 Not Found"), "Root / must return 404, got: " + rRoot);
+
+            String r404 = sendRawHttpGet("127.0.0.1", port, "/404");
+            assertTrue(r404.contains("404 Not Found"), "/404 must return 404, got: " + r404);
+
+            String rDisabledSub = sendRawHttpGet("127.0.0.1", port, "/web_a/disabled_sub");
+            assertTrue(rDisabledSub.contains("404 Not Found"), "Disabled sub_web must return 404, got: " + rDisabledSub);
+
+            String rForced404 = sendRawHttpGet("127.0.0.1", port, "/web_a/forced_404");
+            assertTrue(rForced404.contains("404 Not Found"), "path=/404 must return 404, got: " + rForced404);
+
+            String rDisabledGroup = sendRawHttpGet("127.0.0.1", port, "/disabled_group/");
+            assertTrue(rDisabledGroup.contains("404 Not Found"), "Disabled group must return 404, got: " + rDisabledGroup);
+
+            String rDisabledGroupChild = sendRawHttpGet("127.0.0.1", port, "/disabled_group/index");
+            assertTrue(rDisabledGroupChild.contains("404 Not Found"), "Disabled group sub-route must return 404, got: " + rDisabledGroupChild);
+
+            String rDisabledLeaf = sendRawHttpGet("127.0.0.1", port, "/disabled_vscode/");
+            assertTrue(rDisabledLeaf.contains("404 Not Found"), "Disabled leaf service must return 404, got: " + rDisabledLeaf);
+        } finally {
+            webMainBackend.stop(0);
+            aboutBackend.stop(0);
+            vscodeBackend.stop(0);
+        }
+    }
+
+    private static String sendRawHttpGet(String host, int port, String uri) throws IOException {
+        try (Socket sock = new Socket()) {
+            sock.connect(new InetSocketAddress(host, port), 4000);
+            sock.setSoTimeout(4000);
+            String req = "GET " + uri + " HTTP/1.1\r\nHost: " + host + ":" + port + "\r\nConnection: close\r\n\r\n";
+            sock.getOutputStream().write(req.getBytes(StandardCharsets.US_ASCII));
+            sock.getOutputStream().flush();
+            return new String(sock.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 

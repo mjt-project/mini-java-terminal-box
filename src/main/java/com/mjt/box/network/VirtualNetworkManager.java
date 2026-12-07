@@ -15,10 +15,10 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Bộ quản lý mạng ảo MJT v4 (MJT Virtual Network Manager).
+ * Bộ quản lý mạng ảo MJT (MJT Virtual Network Manager).
  *
  * Chức năng chính:
- *   1. Smart Multiplexer v4: Điều phối TCP + UDP theo cấu hình phân cấp:
+ *   1. Smart Multiplexer: Điều phối TCP + UDP theo cấu hình phân cấp:
  *      - Tầng 1 (service): ssh, sftp, ftp (chờ phản hồi 2 giây)
  *      - Tầng 2 (tcp.web_port): path routing + group + web_main + listen_port=auto
  *      - Tầng 3 (tcp other): Round-Robin + Mini AI (minecraft_pc, minecraft_pe...)
@@ -60,13 +60,13 @@ public class VirtualNetworkManager {
 
         System.out.println();
         System.out.println(ConsoleColors.CYAN + "==================================================" + ConsoleColors.RESET);
-        System.out.println(ConsoleColors.CYAN + "       MJT Virtual Network Manager v4             " + ConsoleColors.RESET);
+        System.out.println(ConsoleColors.CYAN + "       MJT Virtual Network Manager                " + ConsoleColors.RESET);
         System.out.println(ConsoleColors.CYAN + "==================================================" + ConsoleColors.RESET);
 
         int successCount = 0;
         int failCount = 0;
 
-        // ===== 1. KHỞI ĐỘNG MINI AI + SMART MULTIPLEXER v4 =====
+        // ===== 1. KHỞI ĐỘNG MINI AI + SMART MULTIPLEXER =====
         if (config.isSmartMultiplexerEnabled()) {
             this.miniAi = new MiniAiEngine(
                 config.isAiEnabled(),
@@ -82,7 +82,7 @@ public class VirtualNetworkManager {
 
             try {
                 this.smartMultiplexer = new SmartMultiplexer(
-                    "PrimaryMux",
+                    "SmartMultiplexer",
                     config.getSmartMultiplexerPort(),
                     config.getBindAddress(),
                     config.getShellServices(),

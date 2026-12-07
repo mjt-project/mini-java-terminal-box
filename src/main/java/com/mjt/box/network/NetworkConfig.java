@@ -20,7 +20,7 @@ import java.util.Map;
  * Cấu trúc phân tầng rõ ràng:
  *   - smart_multiplexer: Cổng lắng nghe chung (TCP + UDP) & timeout kiểm tra
  *   - ai_assistant: Mini AI Offline (100% miễn phí) + Online fallback tùy chọn
- *   - tcp: Tầng 2 (web_port với web_main/group/group_member/path/auto) + Tầng 3 (minecraft_pc, minecraft_pe, ...)
+ *   - tcp: Tầng 2 (nhóm dịch vụ web với web_main/path/auto + dịch vụ phẳng) + Tầng 3 (minecraft_pc, minecraft_pe, ...)
  *   - udp: Dịch vụ UDP (web_port QUIC, minecraft_pe 19132, ...) chạy song song trên cổng Multiplexer
  *
  * Lưu ý: Cấu hình dịch vụ SSH / SFTP / FTP đã được tách riêng sang thư mục config/service/.
@@ -225,9 +225,9 @@ public class NetworkConfig {
                     config.udpOtherServices, config.tcpWebServices, config.tcpOtherServices);
         }
 
-        // Giải quyết tham chiếu group / web_main / listen_port: "auto" cho Web TCP & UDP
-        resolveWebGroups(config.tcpWebServices);
-        resolveWebGroups(config.udpWebServices);
+        // Giải quyết "listen_port": "auto" theo dịch vụ cha / tên dịch vụ / web_main cho Web TCP & UDP
+        resolveWebAutoPorts(config.tcpWebServices);
+        resolveWebAutoPorts(config.udpWebServices);
 
         // ===== 6. Legacy Port Forwarding =====
         List<Object> pfList = getList(root, "port_forwarding");
@@ -275,42 +275,25 @@ public class NetworkConfig {
     }
 
     /**
-     * Phân tích một khối "tcp" hoặc "udp" gồm web_port và các dịch vụ con tùy ý.
+     * Phân tích một khối "tcp" hoặc "udp" gồm dịch vụ web lồng nhóm (vd: web_a -> sub_weba, about),
+     * dịch vụ web phẳng (vd: vscode), khối web_port truyền thống và các dịch vụ TCP/UDP khác.
      */
     private static void parseTransportSection(Map<String, Object> section, String defaultTransport,
                                               List<ServiceEndpoint> primaryWeb, List<ServiceEndpoint> primaryOther,
                                               List<ServiceEndpoint> crossWeb, List<ServiceEndpoint> crossOther) {
-        for (Map.Entry<String, Object> entry : section.entrySet()) {
+        for (Map.Entry<String, Object> entry : SimpleJsonParser.entriesOf(section)) {
             String key = entry.getKey();
             Map<String, Object> valMap = asMap(entry.getValue());
             if (valMap == null) continue;
 
             if ("web_port".equalsIgnoreCase(key) || "web_ports".equalsIgnoreCase(key)) {
-                for (Map.Entry<String, Object> webEntry : valMap.entrySet()) {
-                    Map<String, Object> w = asMap(webEntry.getValue());
-                    if (w == null) continue;
-                    if (!getBool(w, "enabled", true)) continue;
-
-                    String rawType = getStr(w, "type", defaultTransport).trim().toLowerCase(Locale.ROOT);
-                    boolean portAuto = isAutoValue(w.get("listen_port"));
-                    int port = portAuto ? -1 : getPort(w, "listen_port", -1);
-                    String ip = getStr(w, "ip", "127.0.0.1");
-                    boolean webMain = getBool(w, "web_main", false);
-                    String group = getStr(w, "group", "");
-                    String groupMember = formatGroupMember(w.get("group_member"));
-                    String path = getStr(w, "path", "/");
-
-                    ServiceEndpoint ep = new ServiceEndpoint(
-                            webEntry.getKey(), ServiceEndpoint.Category.WEB, true,
-                            ip, port, portAuto, defaultTransport, webMain, group, groupMember, path);
-                    primaryWeb.add(ep);
-
-                    if ("both".equals(rawType) || "tcp/udp".equals(rawType) || "tcp+udp".equals(rawType)) {
-                        crossWeb.add(ep);
-                    }
-                }
+                parseWebContainer(valMap, "", defaultTransport, true, primaryWeb, crossWeb);
+            } else if (isWebGroupContainer(valMap)) {
+                parseWebContainer(valMap, key, defaultTransport, true, primaryWeb, crossWeb);
+            } else if (isDirectWebLeaf(key, valMap)) {
+                parseWebLeaf(key, "", valMap, defaultTransport, true, primaryWeb, crossWeb);
             } else {
-                // Bất kỳ dịch vụ nào khác trong tcp / udp (minecraft_pc, minecraft_pe, custom...)
+                // Bất kỳ dịch vụ phi-web nào khác trong tcp / udp (minecraft_pc, minecraft_pe, custom...)
                 if (!getBool(valMap, "enabled", true)) continue;
                 String rawType = getStr(valMap, "type", defaultTransport).trim().toLowerCase(Locale.ROOT);
                 boolean portAuto = isAutoValue(valMap.get("listen_port"));
@@ -321,7 +304,7 @@ public class NetworkConfig {
 
                 ServiceEndpoint ep = new ServiceEndpoint(
                         key, ServiceEndpoint.Category.OTHER, true,
-                        ip, port, portAuto, defaultTransport, false, "", "", "/");
+                        ip, port, portAuto, defaultTransport, false, "/");
                 primaryOther.add(ep);
 
                 if ("both".equals(rawType) || "tcp/udp".equals(rawType) || "tcp+udp".equals(rawType)) {
@@ -331,43 +314,146 @@ public class NetworkConfig {
         }
     }
 
+    private static boolean isWebGroupContainer(Map<String, Object> valMap) {
+        for (Map.Entry<String, Object> child : SimpleJsonParser.entriesOf(valMap)) {
+            if (child.getValue() instanceof Map) {
+                return true;
+            }
+        }
+        return !valMap.containsKey("listen_port") && !valMap.containsKey("port");
+    }
+
+    private static boolean isDirectWebLeaf(String key, Map<String, Object> valMap) {
+        if (valMap.containsKey("path") || valMap.containsKey("web_main")) {
+            return true;
+        }
+        String rawType = getStr(valMap, "type", "").trim().toLowerCase(Locale.ROOT);
+        if (rawType.contains("http") || rawType.contains("ws")) {
+            return true;
+        }
+        String lowerKey = key != null ? key.trim().toLowerCase(Locale.ROOT) : "";
+        return lowerKey.startsWith("web");
+    }
+
+    private static void parseWebContainer(Map<String, Object> container, String parentService,
+                                          String defaultTransport, boolean parentEnabled,
+                                          List<ServiceEndpoint> primaryWeb, List<ServiceEndpoint> crossWeb) {
+        boolean containerEnabled = parentEnabled && getBool(container, "enabled", true);
+        boolean addedAny = false;
+
+        for (Map.Entry<String, Object> child : SimpleJsonParser.entriesOf(container)) {
+            Map<String, Object> childMap = asMap(child.getValue());
+            if (childMap == null) continue;
+
+            if (hasChildObject(childMap)) {
+                parseWebContainer(childMap, child.getKey(), defaultTransport, containerEnabled, primaryWeb, crossWeb);
+            } else {
+                parseWebLeaf(child.getKey(), parentService, childMap, defaultTransport, containerEnabled, primaryWeb, crossWeb);
+            }
+            addedAny = true;
+        }
+
+        if (!addedAny && parentService != null && !parentService.isEmpty() && !containerEnabled) {
+            primaryWeb.add(new ServiceEndpoint(
+                    "", parentService, ServiceEndpoint.Category.WEB, false,
+                    "127.0.0.1", -1, false, defaultTransport, false, "/"));
+        }
+    }
+
+    private static boolean hasChildObject(Map<String, Object> map) {
+        for (Map.Entry<String, Object> child : SimpleJsonParser.entriesOf(map)) {
+            if (child.getValue() instanceof Map) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void parseWebLeaf(String name, String parentService, Map<String, Object> w,
+                                     String defaultTransport, boolean parentEnabled,
+                                     List<ServiceEndpoint> primaryWeb, List<ServiceEndpoint> crossWeb) {
+        boolean effectiveEnabled = parentEnabled && getBool(w, "enabled", true);
+        String rawType = getStr(w, "type", defaultTransport).trim().toLowerCase(Locale.ROOT);
+        boolean portAuto = isAutoValue(w.get("listen_port"));
+        int port = portAuto ? -1 : getPort(w, "listen_port", -1);
+        if (port <= 0 && !portAuto) {
+            port = getPort(w, "port", -1);
+        }
+        String ip = getStr(w, "ip", "127.0.0.1");
+        boolean webMain = getBool(w, "web_main", false);
+        String path = getStr(w, "path", "/");
+
+        ServiceEndpoint ep = new ServiceEndpoint(
+                name, parentService, ServiceEndpoint.Category.WEB, effectiveEnabled,
+                ip, port, portAuto, defaultTransport, webMain, path);
+        primaryWeb.add(ep);
+
+        if ("both".equals(rawType) || "tcp/udp".equals(rawType) || "tcp+udp".equals(rawType)) {
+            crossWeb.add(ep);
+        }
+    }
+
     /**
-     * Giải quyết "listen_port": "auto" trong web_port dựa theo "group", "group_member", và "web_main".
+     * Giải quyết "listen_port": "auto" dựa theo dịch vụ cha (vd: web_a), tên dịch vụ và web_main.
      */
-    private static void resolveWebGroups(List<ServiceEndpoint> webList) {
+    private static void resolveWebAutoPorts(List<ServiceEndpoint> webList) {
         if (webList == null || webList.isEmpty()) return;
 
-        // Tìm web_main hoặc dịch vụ có cổng cụ thể cho mỗi group
-        Map<String, ServiceEndpoint> groupAnchor = new LinkedHashMap<>();
+        Map<String, ServiceEndpoint> parentAnchor = new LinkedHashMap<>();
+        Map<String, ServiceEndpoint> fallbackParentMainAnchor = new LinkedHashMap<>();
+        Map<String, ServiceEndpoint> sameNameAnchor = new LinkedHashMap<>();
         ServiceEndpoint globalMain = null;
 
         for (ServiceEndpoint ep : webList) {
-            if (ep.getPort() > 0) {
-                if (ep.isWebMain() && globalMain == null) {
-                    globalMain = ep;
+            if (ep.getPort() <= 0) continue;
+
+            if (ep.isWebMain() && !ep.getParentService().isEmpty()) {
+                fallbackParentMainAnchor.putIfAbsent(
+                        ep.getParentService().toLowerCase(Locale.ROOT), ep);
+            }
+
+            if (!ep.isEnabled()) continue;
+
+            if (ep.isWebMain() && globalMain == null) {
+                globalMain = ep;
+            }
+            if (!ep.getParentService().isEmpty()) {
+                String pKey = ep.getParentService().toLowerCase(Locale.ROOT);
+                ServiceEndpoint existing = parentAnchor.get(pKey);
+                if (existing == null || (!existing.isWebMain() && ep.isWebMain())) {
+                    parentAnchor.put(pKey, ep);
                 }
-                if (!ep.getGroup().isEmpty()) {
-                    ServiceEndpoint existing = groupAnchor.get(ep.getGroup());
-                    if (existing == null || (!existing.isWebMain() && ep.isWebMain())) {
-                        groupAnchor.put(ep.getGroup(), ep);
-                    }
+            } else if (!ep.getName().isEmpty()) {
+                String nKey = ep.getName().toLowerCase(Locale.ROOT);
+                ServiceEndpoint existing = sameNameAnchor.get(nKey);
+                if (existing == null || (!existing.isWebMain() && ep.isWebMain())) {
+                    sameNameAnchor.put(nKey, ep);
                 }
             }
         }
 
         for (ServiceEndpoint ep : webList) {
-            if (ep.getPort() > 0) continue; // Đã có cổng cụ thể
+            if (!ep.isEnabled() || ep.getPort() > 0) continue;
 
-            ServiceEndpoint anchor = !ep.getGroup().isEmpty() ? groupAnchor.get(ep.getGroup()) : null;
-            if (anchor == null) anchor = globalMain;
+            ServiceEndpoint anchor = null;
+            if (!ep.getParentService().isEmpty()) {
+                String pKey = ep.getParentService().toLowerCase(Locale.ROOT);
+                anchor = parentAnchor.get(pKey);
+                if (anchor == null) {
+                    anchor = fallbackParentMainAnchor.get(pKey);
+                }
+            }
+            if (anchor == null && ep.getParentService().isEmpty() && !ep.getName().isEmpty()) {
+                anchor = sameNameAnchor.get(ep.getName().toLowerCase(Locale.ROOT));
+            }
+            if (anchor == null) {
+                anchor = globalMain;
+            }
 
             if (anchor != null && anchor.getPort() > 0) {
-                // Kiểm tra group_member của anchor (auto / rỗng = chấp nhận toàn bộ thành viên cùng group)
-                String gm = anchor.getGroupMember();
-                boolean allowed = gm.isEmpty() || "auto".equalsIgnoreCase(gm)
-                        || gm.toLowerCase(Locale.ROOT).contains(ep.getName().toLowerCase(Locale.ROOT));
-                if (allowed) {
-                    ep.setResolvedPort(anchor.getPort());
+                ep.setResolvedPort(anchor.getPort());
+                if ("127.0.0.1".equals(ep.getIp()) && !"127.0.0.1".equals(anchor.getIp())) {
+                    ep.setResolvedIp(anchor.getIp());
                 }
             }
         }
@@ -380,8 +466,7 @@ public class NetworkConfig {
             boolean exists = dest.stream().anyMatch(e -> e.getPort() == p && "127.0.0.1".equals(e.getIp()));
             if (!exists) {
                 dest.add(new ServiceEndpoint(prefix + "-" + p, cat, true, "127.0.0.1",
-                        p, false, transport, dest.isEmpty() && cat == ServiceEndpoint.Category.WEB,
-                        "", "auto", "/"));
+                        p, false, transport, dest.isEmpty() && cat == ServiceEndpoint.Category.WEB, "/"));
             }
         }
     }
@@ -414,25 +499,30 @@ public class NetworkConfig {
                 "  },\n" +
                 "\n" +
                 "  \"tcp\": {\n" +
-                "    \"web_port\": {\n" +
-                "      \"web_home\": {\n" +
+                "    \"web_a\": {\n" +
+                "      \"sub_weba\": {\n" +
                 "        \"enabled\": true,\n" +
                 "        \"web_main\": true,\n" +
-                "        \"group\": \"Example_1\",\n" +
-                "        \"group_member\": \"auto\",\n" +
                 "        \"type\": \"tcp\",\n" +
                 "        \"ip\": \"127.0.0.1\",\n" +
-                "        \"listen_port\": 8080,\n" +
+                "        \"listen_port\": 8081,\n" +
                 "        \"path\": \"/\"\n" +
                 "      },\n" +
-                "      \"web_about\": {\n" +
+                "      \"about\": {\n" +
                 "        \"enabled\": true,\n" +
                 "        \"web_main\": false,\n" +
-                "        \"group\": \"Example_1\",\n" +
                 "        \"type\": \"tcp\",\n" +
                 "        \"listen_port\": \"auto\",\n" +
                 "        \"path\": \"/about\"\n" +
                 "      }\n" +
+                "    },\n" +
+                "    \"vscode\": {\n" +
+                "      \"enabled\": false,\n" +
+                "      \"web_main\": false,\n" +
+                "      \"type\": \"tcp\",\n" +
+                "      \"ip\": \"127.0.0.1\",\n" +
+                "      \"listen_port\": 3000,\n" +
+                "      \"path\": \"/\"\n" +
                 "    },\n" +
                 "    \"minecraft_pc\": {\n" +
                 "      \"enabled\": true,\n" +
@@ -535,17 +625,6 @@ public class NetworkConfig {
     }
 
     @SuppressWarnings("unchecked")
-    private static String formatGroupMember(Object v) {
-        if (v == null) return "auto";
-        if (v instanceof List) {
-            List<String> parts = new ArrayList<>();
-            for (Object o : (List<Object>) v) parts.add(String.valueOf(o));
-            return String.join(",", parts);
-        }
-        return String.valueOf(v).trim();
-    }
-
-    @SuppressWarnings("unchecked")
     private static String toPrettyJson(Object val, int indent) {
         String pad = "  ".repeat(Math.max(0, indent));
         String childPad = "  ".repeat(Math.max(0, indent + 1));
@@ -557,13 +636,14 @@ public class NetworkConfig {
         }
         if (val instanceof Map) {
             Map<String, Object> map = (Map<String, Object>) val;
-            if (map.isEmpty()) return "{}";
+            List<Map.Entry<String, Object>> entries = SimpleJsonParser.entriesOf(map);
+            if (entries.isEmpty()) return "{}";
             StringBuilder sb = new StringBuilder("{\n");
             int i = 0;
-            for (Map.Entry<String, Object> entry : map.entrySet()) {
+            for (Map.Entry<String, Object> entry : entries) {
                 sb.append(childPad).append('"').append(escapeJson(entry.getKey())).append("\": ")
                         .append(toPrettyJson(entry.getValue(), indent + 1));
-                if (++i < map.size()) sb.append(',');
+                if (++i < entries.size()) sb.append(',');
                 sb.append('\n');
             }
             sb.append(pad).append('}');

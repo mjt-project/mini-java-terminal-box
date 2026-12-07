@@ -1,6 +1,6 @@
 # Kiến trúc mã nguồn (Project Structure)
 
-Tài liệu mô tả cấu trúc mã nguồn Java và các thành phần chính trong **MJT Box (`v0.2.0`)**.
+Tài liệu mô tả cấu trúc mã nguồn Java và các thành phần chính trong **MJT Box (`v0.2.1`)**.
 
 ```text
 mjt-box/
@@ -48,8 +48,8 @@ mjt-box/
     │           ├── network/
     │           │   ├── VirtualNetworkManager.java # Điều phối port mapping, Minecraft Router & Hot-Reload mạng
     │           │   ├── NetworkConfig.java   # Đọc/ghi & di chuyển config/network.json
-    │           │   ├── SimpleJsonParser.java # Bộ phân tích JSON thuần Java
-    │           │   ├── ServiceEndpoint.java # Mô hình điểm đích dịch vụ
+    │           │   ├── SimpleJsonParser.java # Bộ phân tích JSON thuần Java (giữ key trùng & comment #)
+    │           │   ├── ServiceEndpoint.java # Mô hình điểm đích dịch vụ (parentService, web_main, path)
     │           │   ├── PortMapping.java     # Cấu hình ánh xạ cổng TCP/UDP
     │           │   ├── TcpForwarder.java    # Chuyển tiếp TCP
     │           │   ├── UdpForwarder.java    # Chuyển tiếp UDP
