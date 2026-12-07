@@ -18,6 +18,7 @@ import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -31,7 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Smart Port Multiplexer v4 — Bộ điều phối TCP + UDP phân tầng theo Session & Nhóm dịch vụ.
+ * Smart Multiplexer — Bộ điều phối TCP + UDP phân tầng theo Session & Nhóm dịch vụ.
  *
  * Kiến trúc:
  *   - TCP Listener (ServerSocket):
@@ -122,7 +123,27 @@ public class SmartMultiplexer {
 
     private static class WebFallbackCandidate {
         ServiceEndpoint softNotFoundEndpoint = null;
+        byte[] softNotFoundRequestBytes = null;
+        String softNotFoundPrefix = null;
         ServiceEndpoint slowAliveEndpoint = null;
+        byte[] slowAliveRequestBytes = null;
+        String slowAlivePrefix = null;
+        ServiceEndpoint namedUnavailableEndpoint = null;
+        boolean returnNotFound404 = false;
+        String notFoundPath = null;
+        String redirectLocation = null;
+    }
+
+    private static class WebAttemptPlan {
+        final ServiceEndpoint endpoint;
+        final String matchedPrefix;
+        final List<String> targetUris;
+
+        WebAttemptPlan(ServiceEndpoint endpoint, String matchedPrefix, List<String> targetUris) {
+            this.endpoint = endpoint;
+            this.matchedPrefix = matchedPrefix;
+            this.targetUris = targetUris;
+        }
     }
 
     private static class UdpRelaySession {
@@ -187,7 +208,7 @@ public class SmartMultiplexer {
         if (ports != null) {
             for (int p : ports) {
                 list.add(new ServiceEndpoint(prefix + "-" + p, cat, true, "127.0.0.1",
-                        p, false, type, list.isEmpty() && cat == ServiceEndpoint.Category.WEB, "", "auto", "/"));
+                        p, false, type, list.isEmpty() && cat == ServiceEndpoint.Category.WEB, "/"));
             }
         }
         return list;
@@ -223,7 +244,7 @@ public class SmartMultiplexer {
             tryStartUdpMux();
         }
 
-        OutputLogger.success("Mux [" + name + "] Hot-Reload: Đã cập nhật cấu hình dịch vụ!");
+        OutputLogger.success("Smart Multiplexer Hot-Reload: Đã cập nhật cấu hình dịch vụ!");
         printServiceGroups();
     }
 
@@ -284,8 +305,8 @@ public class SmartMultiplexer {
         this.running = true;
         threadPool.submit(this::acceptTcpLoop);
 
-        OutputLogger.success(String.format("Smart Multiplexer v4 [%s] đang mở TCP trên %s:%d",
-                name, actualBoundAddress, actualBoundPort));
+        OutputLogger.success(String.format("Smart Multiplexer đang mở TCP trên %s:%d",
+                actualBoundAddress, actualBoundPort));
 
         if (!udpWebServices.isEmpty() || !udpOtherServices.isEmpty()) {
             tryStartUdpMux();
@@ -301,8 +322,8 @@ public class SmartMultiplexer {
             this.udpActive = true;
             threadPool.submit(this::receiveUdpLoop);
             threadPool.submit(this::udpCleanupLoop);
-            OutputLogger.success(String.format("Smart Multiplexer v4 [%s] đang mở UDP trên %s:%d",
-                    name, actualBoundAddress, actualBoundPort));
+            OutputLogger.success(String.format("Smart Multiplexer đang mở UDP trên %s:%d",
+                    actualBoundAddress, actualBoundPort));
         } catch (IOException e) {
             OutputLogger.warning("Không thể mở UDP cùng cổng " + actualBoundPort + ": " + e.getMessage());
         }
@@ -338,7 +359,7 @@ public class SmartMultiplexer {
         udpSessions.clear();
 
         if (threadPool != null) threadPool.shutdownNow();
-        OutputLogger.info("Smart Multiplexer [" + name + "] đã dừng.");
+        OutputLogger.info("Smart Multiplexer đã dừng.");
     }
 
     private int detectPortFromEnvironment() {
@@ -384,10 +405,10 @@ public class SmartMultiplexer {
                 Socket clientSocket = serverSocket.accept();
                 threadPool.submit(() -> handleTcpClient(clientSocket));
             } catch (SocketException e) {
-                if (running) OutputLogger.error("Mux [" + name + "] Lỗi Socket TCP: " + e.getMessage());
+                if (running) OutputLogger.error("Smart Multiplexer Lỗi Socket TCP: " + e.getMessage());
                 break;
             } catch (IOException e) {
-                if (running) OutputLogger.error("Mux [" + name + "] Lỗi I/O TCP: " + e.getMessage());
+                if (running) OutputLogger.error("Smart Multiplexer Lỗi I/O TCP: " + e.getMessage());
             }
         }
     }
@@ -418,14 +439,38 @@ public class SmartMultiplexer {
                 }
             }
 
-            // Tầng 2: TCP Web (theo Path dài nhất / Group / WebMain)
+            // Tầng 2: TCP Web (theo Tên dịch vụ lồng nhóm / web_main / Sub-Path / 404)
             WebFallbackCandidate webFallback = new WebFallbackCandidate();
             if (verified == null) {
                 verified = tryWebStage(initialData, clientHint, webFallback);
             }
 
-            // Tầng 3: TCP Other (Round-Robin + Mini AI)
-            if (verified == null) {
+            if (verified == null && webFallback.redirectLocation != null) {
+                OutputLogger.info(String.format(
+                        "Mux [%s] ✓ %s → 302 Redirect → %s",
+                        sessionTag, clientInfo, webFallback.redirectLocation));
+                sendRedirectResponse(clientSocket, webFallback.redirectLocation);
+                closeQuietly(clientSocket);
+                return;
+            }
+
+            if (verified == null && webFallback.returnNotFound404) {
+                OutputLogger.info(String.format(
+                        "Mux [%s] 404 %s → Không tìm thấy (%s)",
+                        sessionTag, clientInfo,
+                        webFallback.notFoundPath != null ? webFallback.notFoundPath : "/404"));
+                sendNotFoundResponse(clientSocket, webFallback.notFoundPath);
+                closeQuietly(clientSocket);
+                return;
+            }
+
+            // Tầng 3: TCP Other (Round-Robin + Mini AI) — bỏ qua nếu URL đã khớp tầng Web
+            boolean matchedNamedWeb = webFallback.namedUnavailableEndpoint != null
+                    || webFallback.softNotFoundPrefix != null
+                    || webFallback.slowAlivePrefix != null
+                    || webFallback.returnNotFound404
+                    || webFallback.redirectLocation != null;
+            if (verified == null && !matchedNamedWeb) {
                 verified = tryOtherStage(sessionTag, initialData, clientHint);
             }
 
@@ -434,17 +479,28 @@ public class SmartMultiplexer {
                 verified = resolveWebFallback(initialData, webFallback);
             }
 
+            if (verified == null && webFallback.namedUnavailableEndpoint != null) {
+                ServiceEndpoint missingEp = webFallback.namedUnavailableEndpoint;
+                OutputLogger.warning(String.format(
+                        "Mux [%s] ✗ %s → Dịch vụ web [%s] (%s:%d) hiện không phản hồi.",
+                        sessionTag, clientInfo,
+                        missingEp.getName(), missingEp.getIp(), missingEp.getPort()));
+                sendBadGatewayResponse(clientSocket, missingEp);
+                closeQuietly(clientSocket);
+                return;
+            }
+
             if (verified == null) {
                 OutputLogger.warning(String.format(
-                        "Mux [%s|%s] ✗ %s [%s] → Đã kiểm tra cả 3 tầng (Service → Web → Other) nhưng không dịch vụ nào xác nhận thành công.",
-                        name, sessionTag, clientInfo, clientHint.getDescription()));
+                        "Mux [%s] ✗ %s [%s] → Đã kiểm tra cả 3 tầng (Service → Web → Other) nhưng không dịch vụ nào xác nhận thành công.",
+                        sessionTag, clientInfo, clientHint.getDescription()));
                 closeQuietly(clientSocket);
                 return;
             }
 
             OutputLogger.info(String.format(
-                    "Mux [%s|%s] ✓ %s → %s:%d [%s] (%s)",
-                    name, sessionTag, clientInfo,
+                    "Mux [%s] ✓ %s → %s:%d [%s] (%s)",
+                    sessionTag, clientInfo,
                     verified.endpoint.getIp(), verified.endpoint.getPort(),
                     verified.endpoint.getName(), verified.stageLabel));
 
@@ -643,7 +699,7 @@ public class SmartMultiplexer {
     }
 
     // ==========================================
-    // TẦNG 2: TCP WEB (PATH ROUTING + GROUP + WEB_MAIN)
+    // TẦNG 2: TCP WEB (TÊN DỊCH VỤ + PATH ROUTING + GROUP + WEB_MAIN)
     // ==========================================
 
     private VerifiedRoute tryWebStage(byte[] initialData, ProtocolType clientHint,
@@ -656,72 +712,539 @@ public class SmartMultiplexer {
             return null;
         }
 
-        String reqPath = (clientHint == ProtocolType.HTTP)
+        String rawTarget = (clientHint == ProtocolType.HTTP)
                 ? ProtocolSniffer.extractHttpPath(initialData, initialData.length) : null;
         boolean isMcpeJoin = ProtocolSniffer.isMcpeNetherNetRequest(initialData, initialData.length);
         if (isMcpeJoin && this.tcpOtherServices != null && !this.tcpOtherServices.isEmpty()) {
             return null;
         }
 
-        List<ServiceEndpoint> orderedWeb = orderWebCandidatesByPath(rawWeb, reqPath);
-        Set<String> probedKeys = new LinkedHashSet<>();
+        boolean isHttp = (clientHint == ProtocolType.HTTP);
+        boolean isWebSocket = isHttp && ProtocolSniffer.isWebSocketUpgrade(initialData, initialData.length);
+        boolean forceClose = isHttp && !isWebSocket;
 
+        if (isHttp && !isMcpeJoin) {
+            List<WebAttemptPlan> namedPlans = buildNamedWebPlans(rawWeb, rawTarget, fallback);
+            if (fallback.redirectLocation != null || fallback.returnNotFound404) {
+                return null;
+            }
+            if (!namedPlans.isEmpty()) {
+                return executeWebPlans(namedPlans, initialData, clientHint, false, forceClose, fallback, true);
+            }
+            if (!hasOnlyLegacyAutoWeb(rawWeb)) {
+                fallback.returnNotFound404 = true;
+                fallback.notFoundPath = extractPurePathFromRequestTarget(rawTarget);
+                return null;
+            }
+        }
+
+        List<ServiceEndpoint> orderedWeb = orderWebCandidatesByPath(rawWeb, stripQueryString(rawTarget));
+        List<WebAttemptPlan> legacyPlans = new ArrayList<>(orderedWeb.size());
         for (ServiceEndpoint ep : orderedWeb) {
+            if (!ep.isEnabled() || isForbiddenNotFoundPath(ep.getPath())) {
+                continue;
+            }
+            legacyPlans.add(new WebAttemptPlan(ep, null, Collections.singletonList((String) null)));
+        }
+        return executeWebPlans(legacyPlans, initialData, clientHint, isMcpeJoin, forceClose, fallback, false);
+    }
+
+    private VerifiedRoute executeWebPlans(List<WebAttemptPlan> plans, byte[] initialData,
+                                          ProtocolType clientHint, boolean isMcpeJoin,
+                                          boolean forceClose, WebFallbackCandidate fallback,
+                                          boolean isNamedRouting) {
+        boolean isHttp = (clientHint == ProtocolType.HTTP);
+        Set<String> probedTargetAndPath = new LinkedHashSet<>();
+
+        for (WebAttemptPlan plan : plans) {
+            ServiceEndpoint ep = plan.endpoint;
             if (guardSelfLoop(ep)) continue;
-            if (!probedKeys.add(ep.getTargetKey())) continue;
 
-            Socket backend = tryConnectTarget(ep.getIp(), ep.getPort());
-            if (backend == null) continue;
+            for (String targetUri : plan.targetUris) {
+                String probeKey = ep.getTargetKey() + "|" + (targetUri != null ? targetUri : "");
+                if (!probedTargetAndPath.add(probeKey)) continue;
 
-            try {
-                OutputStream out = backend.getOutputStream();
-                out.write(initialData);
-                out.flush();
+                byte[] outboundData = isHttp
+                        ? ProtocolSniffer.rewriteHttpRequest(initialData, targetUri, plan.matchedPrefix, forceClose)
+                        : initialData;
 
-                ProbeReadResult reply = readBackendVerification(backend, webCheckTimeoutMs);
-                if (reply.data.length > 0) {
-                    if (clientHint == ProtocolType.HTTPS_TLS) {
-                        if (ProtocolSniffer.isTlsResponse(reply.data, reply.data.length)) {
-                            return new VerifiedRoute(ep, backend, reply.data,
-                                    "Tầng 2: HTTPS/TLS xác nhận", null);
-                        }
-                        closeQuietly(backend);
-                        continue;
+                Socket backend = tryConnectTarget(ep.getIp(), ep.getPort());
+                if (backend == null) {
+                    if (isNamedRouting && fallback.namedUnavailableEndpoint == null) {
+                        fallback.namedUnavailableEndpoint = ep;
                     }
+                    continue;
+                }
 
-                    if (ProtocolSniffer.isHttpConfirmedSuccess(reply.data, reply.data.length)) {
-                        if (isMcpeJoin && ProtocolSniffer.isHtmlHttpResponse(reply.data, reply.data.length)) {
+                try {
+                    OutputStream out = backend.getOutputStream();
+                    out.write(outboundData);
+                    out.flush();
+
+                    ProbeReadResult reply = readBackendVerification(backend, webCheckTimeoutMs);
+                    if (reply.data.length > 0) {
+                        if (clientHint == ProtocolType.HTTPS_TLS) {
+                            if (ProtocolSniffer.isTlsResponse(reply.data, reply.data.length)) {
+                                return new VerifiedRoute(ep, backend, reply.data,
+                                        "Tầng 2: HTTPS/TLS xác nhận", null);
+                            }
                             closeQuietly(backend);
                             continue;
                         }
-                        int code = ProtocolSniffer.parseHttpStatusCode(reply.data, reply.data.length);
-                        String codeTag = code > 0 ? " [" + code + "]" : "";
-                        return new VerifiedRoute(ep, backend, reply.data,
-                                "Tầng 2: HTTP" + codeTag + " path=" + ep.getPath(), null);
-                    }
 
-                    if (ProtocolSniffer.isHttpSoftNotFound(reply.data, reply.data.length)
-                            && fallback.softNotFoundEndpoint == null) {
-                        fallback.softNotFoundEndpoint = ep;
+                        byte[] rawReply = completeHttpResponseHeaderIfNeeded(backend, reply.data);
+
+                        if (ProtocolSniffer.isHttpConfirmedSuccess(rawReply, rawReply.length)) {
+                            if (isMcpeJoin && ProtocolSniffer.isHtmlHttpResponse(rawReply, rawReply.length)) {
+                                closeQuietly(backend);
+                                continue;
+                            }
+                            int code = ProtocolSniffer.parseHttpStatusCode(rawReply, rawReply.length);
+                            String codeTag = code > 0 ? " [" + code + "]" : "";
+                            byte[] processedReply = (isHttp && !isMcpeJoin)
+                                    ? ProtocolSniffer.rewriteHttpResponse(rawReply, plan.matchedPrefix, forceClose)
+                                    : rawReply;
+                            String routeTag = plan.matchedPrefix != null
+                                    ? " service=" + ep.getName() + " target=" + (targetUri != null ? targetUri : "/")
+                                    : " path=" + ep.getPath();
+                            return new VerifiedRoute(ep, backend, processedReply,
+                                    "Tầng 2: HTTP" + codeTag + routeTag, null);
+                        }
+
+                        if (ProtocolSniffer.isHttpSoftNotFound(rawReply, rawReply.length)
+                                && fallback.softNotFoundEndpoint == null) {
+                            fallback.softNotFoundEndpoint = ep;
+                            fallback.softNotFoundRequestBytes = outboundData;
+                            fallback.softNotFoundPrefix = plan.matchedPrefix;
+                        } else if (isNamedRouting && fallback.namedUnavailableEndpoint == null) {
+                            fallback.namedUnavailableEndpoint = ep;
+                        }
+                        closeQuietly(backend);
+                    } else if (!reply.eof && reply.timedOut && isHttp && !isMcpeJoin) {
+                        if (fallback.slowAliveEndpoint == null) {
+                            fallback.slowAliveEndpoint = ep;
+                            fallback.slowAliveRequestBytes = outboundData;
+                            fallback.slowAlivePrefix = plan.matchedPrefix;
+                        }
+                        closeQuietly(backend);
+                    } else {
+                        if (isNamedRouting && fallback.namedUnavailableEndpoint == null) {
+                            fallback.namedUnavailableEndpoint = ep;
+                        }
+                        closeQuietly(backend);
                     }
-                    closeQuietly(backend);
-                } else if (!reply.eof && reply.timedOut && clientHint == ProtocolType.HTTP && !isMcpeJoin) {
-                    if (fallback.slowAliveEndpoint == null) {
-                        fallback.slowAliveEndpoint = ep;
+                } catch (IOException e) {
+                    if (isNamedRouting && fallback.namedUnavailableEndpoint == null) {
+                        fallback.namedUnavailableEndpoint = ep;
                     }
-                    closeQuietly(backend);
-                } else {
                     closeQuietly(backend);
                 }
-            } catch (IOException e) {
-                closeQuietly(backend);
             }
         }
         return null;
     }
 
+    private byte[] completeHttpResponseHeaderIfNeeded(Socket backend, byte[] initialReply) {
+        if (initialReply == null || initialReply.length < 5) {
+            return initialReply;
+        }
+        String prefix = new String(initialReply, 0, 5, StandardCharsets.US_ASCII);
+        if (!"HTTP/".equals(prefix) || ProtocolSniffer.isCompleteHttpHeader(initialReply, initialReply.length)) {
+            return initialReply;
+        }
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(initialReply.length + 512);
+        baos.write(initialReply, 0, initialReply.length);
+        byte[] buf = new byte[BUFFER_SIZE];
+        long deadline = System.currentTimeMillis() + 250;
+        try {
+            InputStream in = backend.getInputStream();
+            while (baos.size() < BUFFER_SIZE && System.currentTimeMillis() < deadline) {
+                backend.setSoTimeout(80);
+                int r = in.read(buf);
+                if (r <= 0) {
+                    break;
+                }
+                baos.write(buf, 0, r);
+                byte[] cur = baos.toByteArray();
+                if (ProtocolSniffer.isCompleteHttpHeader(cur, cur.length)) {
+                    return cur;
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        return baos.toByteArray();
+    }
+
+    private List<WebAttemptPlan> buildNamedWebPlans(List<ServiceEndpoint> webList, String rawTarget,
+                                                    WebFallbackCandidate fallback) {
+        if (webList == null || webList.isEmpty() || rawTarget == null || rawTarget.isEmpty()) {
+            return Collections.emptyList();
+        }
+        String purePath = extractPurePathFromRequestTarget(rawTarget);
+        String querySuffix = extractQueryFromRequestTarget(rawTarget);
+        String normPure = normalizeRoutePath(purePath);
+
+        if ("/".equals(normPure) || isForbiddenNotFoundPath(normPure)) {
+            fallback.returnNotFound404 = true;
+            fallback.notFoundPath = normPure;
+            return Collections.emptyList();
+        }
+
+        String trimmed = normPure.substring(1);
+        int slashIdx = trimmed.indexOf('/');
+        String seg1 = slashIdx >= 0 ? trimmed.substring(0, slashIdx) : trimmed;
+        String afterSeg1 = slashIdx >= 0 ? trimmed.substring(slashIdx) : "";
+        String lowerSeg1 = seg1.toLowerCase(Locale.ROOT);
+
+        // 1. Khớp theo dịch vụ nhóm (vd: "web_a" chứa "sub_weba", "about")
+        List<ServiceEndpoint> groupMembers = new ArrayList<>();
+        for (ServiceEndpoint ep : webList) {
+            if (!ep.getParentService().isEmpty() && ep.getParentService().equalsIgnoreCase(lowerSeg1)) {
+                groupMembers.add(ep);
+            }
+        }
+
+        if (!groupMembers.isEmpty()) {
+            if (afterSeg1.isEmpty() || "/".equals(afterSeg1)) {
+                ServiceEndpoint mainEp = findActiveGroupWebMain(groupMembers);
+                if (mainEp != null) {
+                    fallback.redirectLocation = "/" + mainEp.getParentService() + "/" + mainEp.getName() + querySuffix;
+                } else {
+                    fallback.returnNotFound404 = true;
+                    fallback.notFoundPath = normPure;
+                }
+                return Collections.emptyList();
+            }
+
+            String subTrimmed = afterSeg1.substring(1);
+            int subSlash = subTrimmed.indexOf('/');
+            String seg2 = subSlash >= 0 ? subTrimmed.substring(0, subSlash) : subTrimmed;
+            String afterSeg2 = subSlash >= 0 ? subTrimmed.substring(subSlash) : "";
+            String normAfterSeg2 = normalizeRoutePath(afterSeg2.isEmpty() ? "/" : afterSeg2);
+
+            if ("404".equalsIgnoreCase(seg2) || isForbiddenNotFoundPath(normAfterSeg2)) {
+                fallback.returnNotFound404 = true;
+                fallback.notFoundPath = normPure;
+                return Collections.emptyList();
+            }
+
+            List<ServiceEndpoint> subMatches = new ArrayList<>();
+            for (ServiceEndpoint ep : groupMembers) {
+                if (!ep.getName().isEmpty() && ep.getName().equalsIgnoreCase(seg2)) {
+                    subMatches.add(ep);
+                }
+            }
+            if (subMatches.isEmpty()) {
+                fallback.returnNotFound404 = true;
+                fallback.notFoundPath = normPure;
+                return Collections.emptyList();
+            }
+
+            ServiceEndpoint first = subMatches.get(0);
+            String matchedPrefix = "/" + first.getParentService() + "/" + first.getName();
+            return selectPlansForMatchedEndpoints(subMatches, matchedPrefix, afterSeg2, querySuffix, fallback);
+        }
+
+        // 2. Khớp theo dịch vụ phẳng (vd: "vscode", "web_home", "web_about")
+        List<ServiceEndpoint> leafMatches = new ArrayList<>();
+        for (ServiceEndpoint ep : webList) {
+            if (ep.getParentService().isEmpty() && !ep.getName().isEmpty() && ep.getName().equalsIgnoreCase(lowerSeg1)) {
+                leafMatches.add(ep);
+            }
+        }
+
+        if (!leafMatches.isEmpty()) {
+            String matchedPrefix = "/" + leafMatches.get(0).getName();
+            return selectPlansForMatchedEndpoints(leafMatches, matchedPrefix, afterSeg1, querySuffix, fallback);
+        }
+
+        return Collections.emptyList();
+    }
+
+    private ServiceEndpoint findActiveGroupWebMain(List<ServiceEndpoint> groupMembers) {
+        for (ServiceEndpoint ep : groupMembers) {
+            if (ep.isEnabled() && ep.isWebMain() && ep.getPort() > 0
+                    && !ep.getName().isEmpty() && !isForbiddenNotFoundPath(ep.getPath())) {
+                return ep;
+            }
+        }
+        return null;
+    }
+
+    private List<WebAttemptPlan> selectPlansForMatchedEndpoints(List<ServiceEndpoint> candidates,
+                                                                String matchedPrefix,
+                                                                String afterPrefix,
+                                                                String querySuffix,
+                                                                WebFallbackCandidate fallback) {
+        String normReqSub = normalizeRoutePath(afterPrefix == null || afterPrefix.isEmpty() ? "/" : afterPrefix);
+        if (isForbiddenNotFoundPath(normReqSub)) {
+            fallback.returnNotFound404 = true;
+            fallback.notFoundPath = matchedPrefix + normReqSub;
+            return Collections.emptyList();
+        }
+        String lowerReqSub = normReqSub.toLowerCase(Locale.ROOT);
+
+        // Phân loại ứng viên có path cụ thể (!= "/") khớp prefix đường dẫn con
+        List<ServiceEndpoint> specificMatches = new ArrayList<>();
+        List<ServiceEndpoint> rootCatchAlls = new ArrayList<>();
+        for (ServiceEndpoint ep : candidates) {
+            String cfgPath = normalizeRoutePath(ep.getPath());
+            if ("/".equals(cfgPath)) {
+                rootCatchAlls.add(ep);
+            } else {
+                String lowerCfg = cfgPath.toLowerCase(Locale.ROOT);
+                if (lowerReqSub.equals(lowerCfg) || lowerReqSub.startsWith(lowerCfg + "/")) {
+                    specificMatches.add(ep);
+                }
+            }
+        }
+
+        // Trường hợp 1: Có cấu hình path cụ thể (vd "/about") khớp trực tiếp phần sau tên dịch vụ
+        if (!specificMatches.isEmpty()) {
+            specificMatches.sort((a, b) -> {
+                int lenCmp = Integer.compare(
+                        normalizeRoutePath(b.getPath()).length(),
+                        normalizeRoutePath(a.getPath()).length());
+                if (lenCmp != 0) return lenCmp;
+                return Boolean.compare(b.isWebMain(), a.isWebMain());
+            });
+
+            if (isForbiddenNotFoundPath(specificMatches.get(0).getPath())) {
+                fallback.returnNotFound404 = true;
+                fallback.notFoundPath = matchedPrefix + normReqSub;
+                return Collections.emptyList();
+            }
+
+            List<WebAttemptPlan> plans = new ArrayList<>();
+            boolean hasAnyEnabledSpecific = false;
+            for (ServiceEndpoint ep : specificMatches) {
+                if (!ep.isEnabled() || isForbiddenNotFoundPath(ep.getPath())) {
+                    continue;
+                }
+                hasAnyEnabledSpecific = true;
+                if (ep.getPort() > 0) {
+                    plans.add(new WebAttemptPlan(ep, matchedPrefix,
+                            Collections.singletonList(normReqSub + querySuffix)));
+                } else if (fallback.namedUnavailableEndpoint == null) {
+                    fallback.namedUnavailableEndpoint = ep;
+                }
+            }
+            if (!hasAnyEnabledSpecific || (plans.isEmpty() && fallback.namedUnavailableEndpoint == null)) {
+                fallback.returnNotFound404 = true;
+                fallback.notFoundPath = matchedPrefix + normReqSub;
+            }
+            return plans;
+        }
+
+        // Trường hợp 2: Truy cập gốc của dịch vụ (vd "/web_a/sub_weba", "/web_a/about", "/vscode/", "/web_home/")
+        if ("/".equals(normReqSub)) {
+            if (!rootCatchAlls.isEmpty()) {
+                return buildPlansFromRootCandidates(rootCatchAlls, matchedPrefix, "/", querySuffix, fallback);
+            }
+            List<WebAttemptPlan> plans = new ArrayList<>();
+            boolean anyEnabled = false;
+            for (ServiceEndpoint ep : candidates) {
+                if (!ep.isEnabled() || isForbiddenNotFoundPath(ep.getPath())) {
+                    continue;
+                }
+                anyEnabled = true;
+                if (ep.getPort() <= 0) {
+                    if (fallback.namedUnavailableEndpoint == null) fallback.namedUnavailableEndpoint = ep;
+                    continue;
+                }
+                String cfgPath = normalizeRoutePath(ep.getPath());
+                List<String> uris = new ArrayList<>();
+                addUnique(uris, cfgPath + querySuffix);
+                addUnique(uris, cfgPath + "/" + querySuffix);
+                addUnique(uris, "/" + querySuffix);
+                plans.add(new WebAttemptPlan(ep, matchedPrefix, uris));
+            }
+            if (!anyEnabled) {
+                fallback.returnNotFound404 = true;
+                fallback.notFoundPath = matchedPrefix;
+            }
+            return plans;
+        }
+
+        // Trường hợp 3: Tài nguyên/đường dẫn con không khớp path riêng -> chuyển qua root catch-all nếu có
+        if (!rootCatchAlls.isEmpty()) {
+            return buildPlansFromRootCandidates(rootCatchAlls, matchedPrefix, normReqSub, querySuffix, fallback);
+        }
+
+        List<WebAttemptPlan> plans = new ArrayList<>();
+        boolean anyEnabled = false;
+        for (ServiceEndpoint ep : candidates) {
+            if (!ep.isEnabled() || isForbiddenNotFoundPath(ep.getPath())) {
+                continue;
+            }
+            anyEnabled = true;
+            if (ep.getPort() <= 0) {
+                if (fallback.namedUnavailableEndpoint == null) fallback.namedUnavailableEndpoint = ep;
+                continue;
+            }
+            String cfgPath = normalizeRoutePath(ep.getPath());
+            List<String> uris = new ArrayList<>();
+            addUnique(uris, cfgPath + normReqSub + querySuffix);
+            addUnique(uris, normReqSub + querySuffix);
+            plans.add(new WebAttemptPlan(ep, matchedPrefix, uris));
+        }
+        if (!anyEnabled) {
+            fallback.returnNotFound404 = true;
+            fallback.notFoundPath = matchedPrefix + normReqSub;
+        }
+        return plans;
+    }
+
+    private List<WebAttemptPlan> buildPlansFromRootCandidates(List<ServiceEndpoint> rootCandidates,
+                                                             String matchedPrefix,
+                                                             String normReqSub,
+                                                             String querySuffix,
+                                                             WebFallbackCandidate fallback) {
+        List<ServiceEndpoint> sorted = new ArrayList<>(rootCandidates);
+        sorted.sort((a, b) -> Boolean.compare(b.isWebMain(), a.isWebMain()));
+
+        List<WebAttemptPlan> plans = new ArrayList<>();
+        boolean anyEnabled = false;
+        for (ServiceEndpoint ep : sorted) {
+            if (!ep.isEnabled() || isForbiddenNotFoundPath(ep.getPath())) {
+                continue;
+            }
+            anyEnabled = true;
+            if (ep.getPort() <= 0) {
+                if (fallback.namedUnavailableEndpoint == null) fallback.namedUnavailableEndpoint = ep;
+                continue;
+            }
+            plans.add(new WebAttemptPlan(ep, matchedPrefix,
+                    Collections.singletonList(normReqSub + querySuffix)));
+        }
+        if (!anyEnabled) {
+            fallback.returnNotFound404 = true;
+            fallback.notFoundPath = matchedPrefix + ("/".equals(normReqSub) ? "" : normReqSub);
+        }
+        return plans;
+    }
+
+    private static boolean hasOnlyLegacyAutoWeb(List<ServiceEndpoint> webList) {
+        if (webList == null || webList.isEmpty()) return true;
+        for (ServiceEndpoint ep : webList) {
+            if (!ep.getParentService().isEmpty()
+                    || !ep.getName().startsWith("legacy-web-")) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isForbiddenNotFoundPath(String path) {
+        String norm = normalizeRoutePath(path);
+        return "/404".equalsIgnoreCase(norm);
+    }
+
+    private static void addUnique(List<String> list, String value) {
+        if (value != null && !list.contains(value)) {
+            list.add(value);
+        }
+    }
+
+    private static String normalizeRoutePath(String p) {
+        if (p == null || p.trim().isEmpty() || "/".equals(p.trim())) {
+            return "/";
+        }
+        String norm = p.trim();
+        if (!norm.startsWith("/")) {
+            norm = "/" + norm;
+        }
+        while (norm.length() > 1 && norm.endsWith("/")) {
+            norm = norm.substring(0, norm.length() - 1);
+        }
+        return norm;
+    }
+
+    private static String extractPurePathFromRequestTarget(String rawTarget) {
+        if (rawTarget == null || rawTarget.isEmpty()) {
+            return "/";
+        }
+        String target = rawTarget;
+        int schemeIdx = target.indexOf("://");
+        if (schemeIdx > 0) {
+            int slashAfterHost = target.indexOf('/', schemeIdx + 3);
+            target = slashAfterHost >= 0 ? target.substring(slashAfterHost) : "/";
+        }
+        int qIdx = target.indexOf('?');
+        String pathOnly = qIdx >= 0 ? target.substring(0, qIdx) : target;
+        if (pathOnly.isEmpty()) {
+            return "/";
+        }
+        return pathOnly.startsWith("/") ? pathOnly : "/" + pathOnly;
+    }
+
+    private static String extractQueryFromRequestTarget(String rawTarget) {
+        if (rawTarget == null) {
+            return "";
+        }
+        int qIdx = rawTarget.indexOf('?');
+        return qIdx >= 0 ? rawTarget.substring(qIdx) : "";
+    }
+
+    private static String stripQueryString(String rawTarget) {
+        return rawTarget == null ? null : extractPurePathFromRequestTarget(rawTarget);
+    }
+
+    private static void sendRedirectResponse(Socket clientSocket, String location) {
+        try {
+            String safeLocation = (location == null || location.isEmpty()) ? "/" : location;
+            String headers = "HTTP/1.1 302 Found\r\n"
+                    + "Location: " + safeLocation + "\r\n"
+                    + "Content-Length: 0\r\n"
+                    + "Connection: close\r\n\r\n";
+            OutputStream out = clientSocket.getOutputStream();
+            out.write(headers.getBytes(StandardCharsets.ISO_8859_1));
+            out.flush();
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static void sendNotFoundResponse(Socket clientSocket, String requestedPath) {
+        try {
+            String displayPath = (requestedPath != null && !requestedPath.isEmpty()) ? requestedPath : "/404";
+            String escapedPath = displayPath.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+            String body = "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+                    + "<title>404 Not Found</title></head><body>"
+                    + "<h1>404 - Không tìm thấy trang</h1>"
+                    + "<p>Đường dẫn hoặc dịch vụ <code>" + escapedPath + "</code> không tồn tại hoặc đang bị tắt (enabled=false).</p>"
+                    + "</body></html>\n";
+            byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
+            String headers = "HTTP/1.1 404 Not Found\r\n"
+                    + "Content-Type: text/html; charset=utf-8\r\n"
+                    + "Content-Length: " + bodyBytes.length + "\r\n"
+                    + "Connection: close\r\n\r\n";
+            OutputStream out = clientSocket.getOutputStream();
+            out.write(headers.getBytes(StandardCharsets.ISO_8859_1));
+            out.write(bodyBytes);
+            out.flush();
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static void sendBadGatewayResponse(Socket clientSocket, ServiceEndpoint ep) {
+        try {
+            String body = "502 Bad Gateway: Dịch vụ Web [" + ep.getName() + "] tại "
+                    + ep.getIp() + ":" + ep.getPort() + " hiện không phản hồi.\n";
+            byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
+            String headers = "HTTP/1.1 502 Bad Gateway\r\n"
+                    + "Content-Type: text/plain; charset=utf-8\r\n"
+                    + "Content-Length: " + bodyBytes.length + "\r\n"
+                    + "Connection: close\r\n\r\n";
+            OutputStream out = clientSocket.getOutputStream();
+            out.write(headers.getBytes(StandardCharsets.ISO_8859_1));
+            out.write(bodyBytes);
+            out.flush();
+        } catch (IOException ignored) {
+        }
+    }
+
     /**
-     * Sắp xếp ứng viên Web theo:
+     * Sắp xếp ứng viên Web (khi truy cập trực tiếp không có tên dịch vụ) theo:
      *   1. Khớp "path" dài nhất (ví dụ "/about" ưu tiên hơn "/")
      *   2. Cổng có "web_main": true
      *   3. Các cổng Web còn lại theo thứ tự config
@@ -734,13 +1257,13 @@ public class SmartMultiplexer {
         }
 
         sorted.sort(Comparator.comparingInt((ServiceEndpoint ep) -> {
-            String epPath = ep.getPath().toLowerCase(Locale.ROOT);
+            String epPath = normalizeRoutePath(ep.getPath()).toLowerCase(Locale.ROOT);
             int score = 0;
-            if (!lowerReq.isEmpty() && lowerReq.startsWith(epPath)) {
+            if (!lowerReq.isEmpty() && (lowerReq.equals(epPath) || "/".equals(epPath) || lowerReq.startsWith(epPath + "/"))) {
                 score = 1000 + epPath.length();
             }
             if (ep.isWebMain()) {
-                score += 10;
+                score += 50;
             }
             return -score; // Điểm cao xếp trước
         }));
@@ -748,19 +1271,23 @@ public class SmartMultiplexer {
     }
 
     private VerifiedRoute resolveWebFallback(byte[] initialData, WebFallbackCandidate fallback) {
-        ServiceEndpoint ep = fallback.slowAliveEndpoint != null
-                ? fallback.slowAliveEndpoint : fallback.softNotFoundEndpoint;
+        boolean isSlow = fallback.slowAliveEndpoint != null;
+        ServiceEndpoint ep = isSlow ? fallback.slowAliveEndpoint : fallback.softNotFoundEndpoint;
         if (ep == null) return null;
+
+        byte[] reqBytes = isSlow
+                ? (fallback.slowAliveRequestBytes != null ? fallback.slowAliveRequestBytes : initialData)
+                : (fallback.softNotFoundRequestBytes != null ? fallback.softNotFoundRequestBytes : initialData);
 
         Socket backend = tryConnectTarget(ep.getIp(), ep.getPort());
         if (backend != null) {
             try {
                 OutputStream out = backend.getOutputStream();
-                out.write(initialData);
+                out.write(reqBytes);
                 out.flush();
-                String label = fallback.slowAliveEndpoint != null
+                String label = isSlow
                         ? "Tầng 2: HTTP (giữ kết nối xử lý chậm)"
-                        : "Tầng 2: HTTP (404 từ Web server)";
+                        : "Tầng 2: HTTP (404 từ dịch vụ " + ep.getName() + ")";
                 return new VerifiedRoute(ep, backend, new byte[0], label, null);
             } catch (IOException e) {
                 closeQuietly(backend);
@@ -858,8 +1385,8 @@ public class SmartMultiplexer {
         }
 
         if (silentAliveFallback == null && trace.length() > 0) {
-            OutputLogger.info(String.format("Mux [%s|%s] Trace Other [%s]: %s",
-                    name, sessionTag, aiClass.label, trace.substring(0, trace.length() - 2)));
+            OutputLogger.info(String.format("Mux [%s] Trace Other [%s]: %s",
+                    sessionTag, aiClass.label, trace.substring(0, trace.length() - 2)));
         }
 
         if (silentAliveFallback != null) {
@@ -918,11 +1445,11 @@ public class SmartMultiplexer {
                         final UdpRelaySession finalSession = session;
                         threadPool.submit(() -> relayUdpResponseLoop(finalSession));
                         OutputLogger.info(String.format(
-                                "Mux [%s|UDP] ✓ /%s [%s] → %s:%d [%s]",
-                                name, clientKey, packetKind,
+                                "Mux [UDP] ✓ /%s [%s] → %s:%d [%s]",
+                                clientKey, packetKind,
                                 target.getIp(), target.getPort(), target.getName()));
                     } catch (IOException e) {
-                        OutputLogger.error("Mux [" + name + "|UDP] Lỗi mở phiên relay: " + e.getMessage());
+                        OutputLogger.error("Mux [UDP] Lỗi mở phiên relay: " + e.getMessage());
                         continue;
                     }
                 }
@@ -934,10 +1461,10 @@ public class SmartMultiplexer {
                 session.relaySocket.send(fwd);
 
             } catch (SocketException e) {
-                if (running) OutputLogger.error("Mux [" + name + "|UDP] Lỗi Socket: " + e.getMessage());
+                if (running) OutputLogger.error("Mux [UDP] Lỗi Socket: " + e.getMessage());
                 break;
             } catch (IOException e) {
-                if (running) OutputLogger.error("Mux [" + name + "|UDP] Lỗi I/O: " + e.getMessage());
+                if (running) OutputLogger.error("Mux [UDP] Lỗi I/O: " + e.getMessage());
             }
         }
     }
@@ -982,7 +1509,7 @@ public class SmartMultiplexer {
         if (bdsUdpPort <= 0 || bdsUdpPort == actualBoundPort) return;
         this.dynamicMcpeUdpEndpoint = new ServiceEndpoint(
                 "mcpe-nethernet-dynamic", ServiceEndpoint.Category.OTHER, true,
-                ip, bdsUdpPort, false, "udp", false, "", "", "/");
+                ip, bdsUdpPort, false, "udp", false, "/");
         this.dynamicMcpeUdpExpiresAtMs = System.currentTimeMillis() + DYNAMIC_MCPE_UDP_TTL_MS;
     }
 

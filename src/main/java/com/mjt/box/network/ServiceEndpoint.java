@@ -13,23 +13,29 @@ public class ServiceEndpoint {
     }
 
     private final String name;
+    private final String parentService;
     private final Category category;
     private final boolean enabled;
-    private final String ip;
+    private String ip;
     private int port;
     private final boolean portAuto;
     private final String type; // "tcp", "udp", "both"
 
-    // Thuộc tính riêng cho Web Route / Group
+    // Thuộc tính riêng cho Web Route
     private final boolean webMain;
-    private final String group;
-    private final String groupMember;
     private final String path;
 
     public ServiceEndpoint(String name, Category category, boolean enabled, String ip,
                            int port, boolean portAuto, String type,
-                           boolean webMain, String group, String groupMember, String path) {
-        this.name = name;
+                           boolean webMain, String path) {
+        this(name, "", category, enabled, ip, port, portAuto, type, webMain, path);
+    }
+
+    public ServiceEndpoint(String name, String parentService, Category category, boolean enabled, String ip,
+                           int port, boolean portAuto, String type,
+                           boolean webMain, String path) {
+        this.name = name != null ? name.trim() : "";
+        this.parentService = parentService != null ? parentService.trim() : "";
         this.category = category;
         this.enabled = enabled;
         this.ip = (ip == null || ip.trim().isEmpty() || "auto".equalsIgnoreCase(ip.trim()))
@@ -38,15 +44,23 @@ public class ServiceEndpoint {
         this.portAuto = portAuto;
         this.type = (type == null || type.trim().isEmpty()) ? "tcp" : type.trim().toLowerCase();
         this.webMain = webMain;
-        this.group = group != null ? group.trim() : "";
-        this.groupMember = groupMember != null ? groupMember.trim() : "auto";
         this.path = (path == null || path.trim().isEmpty()) ? "/" : path.trim();
     }
 
     public String getName() { return name; }
+    public String getParentService() { return parentService; }
+    public String getDisplayName() {
+        if (parentService.isEmpty()) return name;
+        return name.isEmpty() ? parentService : parentService + "/" + name;
+    }
     public Category getCategory() { return category; }
     public boolean isEnabled() { return enabled; }
     public String getIp() { return ip; }
+    public void setResolvedIp(String ip) {
+        if (ip != null && !ip.trim().isEmpty() && !"auto".equalsIgnoreCase(ip.trim())) {
+            this.ip = ip.trim();
+        }
+    }
     public int getPort() { return port; }
     public void setResolvedPort(int port) { this.port = port; }
     public boolean isPortAuto() { return portAuto; }
@@ -56,8 +70,6 @@ public class ServiceEndpoint {
     public boolean isUdp() { return type.contains("udp") || "both".equals(type); }
 
     public boolean isWebMain() { return webMain; }
-    public String getGroup() { return group; }
-    public String getGroupMember() { return groupMember; }
     public String getPath() { return path; }
 
     public String getTargetKey() {
@@ -66,8 +78,11 @@ public class ServiceEndpoint {
 
     @Override
     public String toString() {
+        String portLabel = !enabled ? "OFF" : (port > 0 ? String.valueOf(port) : "auto");
         return String.format("%s (%s:%s, type=%s%s)",
-                name, ip, port > 0 ? String.valueOf(port) : "auto", type,
-                category == Category.WEB ? ", path=" + path + (webMain ? ", main" : "") : "");
+                getDisplayName(), ip, portLabel, type,
+                category == Category.WEB
+                        ? ", path=" + path + (webMain ? ", main" : "") + (!enabled ? ", disabled" : "")
+                        : "");
     }
 }

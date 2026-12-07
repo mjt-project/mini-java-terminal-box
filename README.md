@@ -1,23 +1,38 @@
 # MJT Box
 
-[![Version](https://img.shields.io/badge/version-0.2.0-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.2.1-blue.svg)](CHANGELOG.md)
+[![Status](https://img.shields.io/badge/status-active%20development-yellow.svg)](#trạng-thái-phát-triển)
 [![Java](https://img.shields.io/badge/Java-11%2B-orange.svg)](#yêu-cầu-hệ-thống)
 [![Mode](https://img.shields.io/badge/mode-Standalone%20%7C%20Paper%20Plugin-success.svg)](#cài-đặt-và-khởi-chạy)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 
-MJT Core là nền tảng điều phối (Orchestrator) viết hoàn toàn bằng Java 11+ (0 Maven dependencies bên ngoài), cho phép chạy **độc lập (Standalone)** hoặc nhúng trực tiếp như một **Plugin của Minecraft Buttket / Paper / Spigot / Purpur **.
+**MJT Box** là nền tảng điều phối hệ thống (Orchestrator) viết bằng Java 11+, đóng gói thành một tệp JAR duy nhất tích hợp sẵn **PRoot Linux Sandbox**, **Smart Multiplexer (HTTP/TCP/UDP/Minecraft)** và bộ dịch vụ **SSH / SFTP / FTP**. Hỗ trợ chạy **độc lập (Standalone)** hoặc nhúng trực tiếp như một **Plugin cho Bukkit / Paper / Spigot / Purpur**.
+
+> [!WARNING]
+> **Dự án đang trong giai đoạn phát triển tích cực (Early / Active Development).**
+> Phần mềm có thể chưa ổn định trên một số môi trường đặc thù và cấu trúc cấu hình hoặc hành vi tính năng có thể tiếp tục được điều chỉnh giữa các phiên bản. Nếu phát hiện lỗi hoặc sự cố, vui lòng gửi báo cáo chi tiết tại mục [Báo lỗi & Đóng góp](#báo-lỗi--đóng-góp).
 
 ---
-## Yêu cầu
-- Java phiên bản từ 17 trở lên (tối thiểu là 11 nhưng có thể lỗi)
+
+## Trạng thái phát triển
+
+- **Nền tảng hỗ trợ chính**: Hiện tại **Linux** (Linux thuần, Docker/Panel, WSL, Termux) là nhánh hỗ trợ chính và hoạt động ổn định nhất. **Windows và macOS hiện chưa được hỗ trợ chính thức** *(trên Windows, vui lòng chạy thông qua **WSL**)*.
+- **Tính ổn định**: Các tính năng cốt lõi (`PRoot`, `SSH/SFTP/FTP`, `Smart Multiplexer`) đang được hoàn thiện và thử nghiệm liên tục; có thể phát sinh lỗi không mong muốn trên một số hệ điều hành/panel giới hạn quyền.
+- **Khả năng thay đổi**: Định dạng tệp cấu hình (`config/network.json`, `config/service.conf`) và cơ chế định tuyến có thể thay đổi ở các bản phát hành kế tiếp *(dù hệ thống luôn cố gắng hỗ trợ tự động di chuyển cấu hình cũ)*.
+- **Khuyến nghị sử dụng**:
+  - Sao lưu định kỳ dữ liệu quan trọng, `config/` và `.mjt-box/roots/` trước khi nâng cấp phiên bản mới.
+  - Cân nhắc kỹ và kiểm thử trước khi dùng cho hệ thống **Production** quan trọng.
+  - Đổi mật khẩu mặc định trong `config/service.conf` ngay sau lần khởi chạy đầu tiên.
+
+---
 
 ## Yêu cầu hệ thống
 
 | Thành phần | Yêu cầu | Ghi chú |
 |---|---|---|
-| **Java Runtime** | Java **11+** | Hoặc chạy `./start.sh` trên Linux để tự tải JRE |
+| **Java Runtime** | Java **11+** *(khuyên dùng 17+)* | Hoặc chạy `./start.sh` trên Linux để tự tải Portable JRE |
 | **Build từ mã nguồn** | Maven **3.8+** | JDK 11 trở lên |
-| **Môi trường PRoot Linux** | Linux (Native, Docker/Panel, Termux, WSL) | Trên Windows/macOS, hệ thống chạy Mạng ảo + SSH/SFTP/FTP qua shell máy chủ (`host`) |
+| **Hệ điều hành hỗ trợ** | **Linux** *(Native, Docker/Panel, WSL, Termux)* | Nhánh hỗ trợ chính, hoạt động đầy đủ (`PRoot` + Mạng ảo + `SSH/SFTP/FTP`). **Windows** & **macOS** hiện **chưa hỗ trợ** *(trên Windows hãy dùng qua WSL)* |
 
 ---
 
@@ -29,27 +44,34 @@ MJT Core là nền tảng điều phối (Orchestrator) viết hoàn toàn bằn
 mvn clean test package
 ```
 
-Tệp JAR hoàn chỉnh duy nhất được xuất tại:
+Tệp shaded JAR hoàn chỉnh được xuất tại:
 
 ```text
-target/mjt-box_0.2.0.jar
+target/mjt-box_0.2.1.jar
 ```
-Sản phẩm sau khi build:
-- `target/server.jar`: dùng cho cả Standalone (`java -jar server.jar`) và Paper Plugin (`plugins/server.jar`).
+
+> Có thể đổi tên thành `server.jar` nếu chạy trên panel yêu cầu tên tệp cố định (ví dụ Pterodactyl).
 
 ### 2. Chạy ở chế độ Standalone
 
-**Trên Linux / Termux / macOS:**
+**Trên Linux / WSL / Termux:**
 
 ```bash
 chmod +x start.sh
 ./start.sh nogui
 ```
-Các tệp cấu hình tự sinh tại thư mục chạy: `mjt.conf`, `network-config.json`, `startup-commands.sh`.
+
+**Hoặc chạy trực tiếp bằng Java:**
+
+```bash
+java -jar target/mjt-box_0.2.1.jar nogui
+```
+
+Khi khởi chạy lần đầu, MJT Box tự sinh `mjt.conf`, `startup-commands.sh`, thư mục `config/` (`service.conf`, `network.json`) và thư mục runtime `.mjt-box/`.
 
 ### 3. Chế độ Minecraft Paper Plugin
-1. Chép `target/server.jar` vào `plugins/` và khởi động server.
-2. Thư mục dữ liệu plugin nằm tại `plugins/MJTCore/` (trên PatchBukkit nằm tại `plugins/data/patchbukkit/paper-runtime/plugins/MJTCore/`).
+1. Chép `target/mjt-box_0.2.1.jar` vào thư mục `plugins/` và khởi động server.
+2. Thư mục dữ liệu plugin nằm tại `plugins/MJTBox/` (trên PatchBukkit nằm tại `plugins/data/patchbukkit/paper-runtime/plugins/MJTBox/`).
 3. Các lệnh quản trị (quyền `mjt.admin`, mặc định OP):
    - `/mjt status` — xem trạng thái mạng ảo, PRoot và đường dẫn `startup-commands.sh`
    - `/mjt setup [ubuntu-22.04|alpine-3.24|debian-bullseye]` — tải và khởi tạo PRoot Linux
@@ -59,7 +81,7 @@ Các tệp cấu hình tự sinh tại thư mục chạy: `mjt.conf`, `network-c
 
 ---
 
-## Kết nối SSH và FileZilla
+## Kết nối SSH và SFTP
 
 Mật khẩu tự sinh lần đầu được lưu trong `config/service.conf` (tài khoản mặc định: `username=mjt`).
 
@@ -73,7 +95,7 @@ ssh mjt@<ip-hoac-ten-mien> -p <cong-smartplex>
 - Dấu nhắc mặc định có dạng `mjt@mjt-box:~$ ` (có thể đổi tên máy chủ hiển thị qua `hostname=` trong `config/service.conf`).
 - Nhấn `Ctrl+C` để dừng tiến trình đang chạy và gõ `exit` để thoát phiên SSH.
 
-### Kết nối FileZilla (SFTP / FTP)
+### Kết nối SFTP (SFTP / FTP)
 
 - **Khuyên dùng SFTP (chạy được trên máy chủ chỉ mở 1 cổng như Pterodactyl / NAT Panel)**:
   - **Host**: `sftp://<ip-hoac-ten-mien>` *(hoặc chọn **Protocol**: `SFTP - SSH File Transfer Protocol`)*
@@ -115,7 +137,77 @@ Tất cả tệp cấu hình đều được tự động tạo khi khởi chạ
 
 ### 3. `config/network.json` — Mạng ảo và Smart Multiplexer
 
-Điều khiển `smart_multiplexer` (`enabled`, `listen_port`, `public_host`, `public_port`, `ssh_check_timeout_ms`, `web_check_timeout_ms`), `ai_assistant`, nhóm định tuyến `tcp` (`web_port`, `minecraft_pc`, `minecraft_pe`, ...) và `udp`, cùng chuyển tiếp cổng `port_mappings`. *(Mục `service` cũ trong JSON được tự động tách sang `config/service.conf`.)*
+Điều khiển `smart_multiplexer` (`enabled`, `listen_port`, `public_host`, `public_port`, `ssh_check_timeout_ms`, `web_check_timeout_ms`), `ai_assistant`, nhóm định tuyến `tcp` (`web_port`, `minecraft_pc`, ...) và `udp` (`minecraft_pe`, ...), cùng chuyển tiếp cổng `port_mappings`. *(Các tệp cũ như `network-config.json` hoặc mục `service` trong JSON được tự động chuẩn hóa và tách sang `config/service.conf`.)*
+
+#### Định tuyến Website trong `tcp` (Nhóm dịch vụ web, `web_main` & `404`)
+
+Smart Multiplexer hỗ trợ khai báo dịch vụ web trực tiếp trong khối `"tcp"` (lồng nhóm như `"web_a"` → `"sub_weba"`, `"about"`, hoặc khai báo phẳng như `"vscode"` — đồng thời vẫn tương thích khối `"web_port"` cũ) và cho phép đặt trùng tên `sub_web` để gom các đường dẫn/cổng dùng chung một tên URL:
+
+```text
+http://<host>:<port>/<tên_dịch_vụ>/<tên_sub_web>[/<path_cấu_hình>]
+http://<host>:<port>/<tên_dịch_vụ_phẳng>[/<path_cấu_hình>]
+```
+
+| Trường | Mô tả |
+|---|---|
+| `enabled` | `true` / `false` — bật hoặc tắt dịch vụ cha / `sub_web` (nếu tắt sẽ trả về `404`) |
+| `web_main` | `true` — trang chính của nhóm dịch vụ web (duy nhất trong nhóm; truy cập `/web_a/` sẽ chuyển hướng `302` sang `/web_a/<tên_web_main>`) |
+| `type`, `ip`, `listen_port` | Giao thức `"tcp"`, IP nội bộ (mặc định `127.0.0.1`), cổng backend hoặc `"auto"` (tự lấy theo cổng của `web_main=true`) |
+| `path` | Đường dẫn con của `sub_web` trên backend (vd: `"/"`, `"/about"`, hoặc `"/404"`) |
+
+**Ví dụ cấu hình `tcp`:**
+
+```json
+"tcp": {
+  "web_a": {
+    "sub_weba": {
+      "enabled": true,
+      "web_main": true,
+      "type": "tcp",
+      "ip": "127.0.0.1",
+      "listen_port": 8081,
+      "path": "/"
+    },
+    "sub_weba": {
+      "enabled": true,
+      "type": "tcp",
+      "ip": "127.0.0.1",
+      "listen_port": 8081,
+      "path": "/about"
+    },
+    "sub_weba": {
+      "enabled": true,
+      "type": "tcp",
+      "ip": "127.0.0.1",
+      "listen_port": 8083,
+      "path": "/about"
+    },
+    "about": {
+      "enabled": true,
+      "web_main": false,
+      "type": "tcp",
+      "listen_port": "auto",
+      "path": "/"
+    }
+  },
+  "vscode": {
+    "enabled": true,
+    "web_main": false,
+    "type": "tcp",
+    "ip": "127.0.0.1",
+    "listen_port": 3000,
+    "path": "/"
+  }
+}
+```
+
+**Quy tắc ánh xạ URL & Xử lý `404`:**
+- `http://<host>:<port>/web_a/` → chuyển hướng `302 Found` về `/web_a/sub_weba` (mục đang đặt `web_main=true`).
+- `http://<host>:<port>/web_a/sub_weba` → định tuyến tới `sub_weba` (`127.0.0.1:8081`, path `/`).
+- `http://<host>:<port>/web_a/sub_weba/about` → định tuyến tới mục `sub_weba` khớp `path="/about"` (thử `8081` hoặc `8083` theo trạng thái `enabled`).
+- `http://<host>:<port>/web_a/about` → định tuyến tới `"about"` (`listen_port: "auto"` kế thừa cổng `8081` của `web_main`).
+- `http://<host>:<port>/vscode/` → định tuyến trực tiếp tới `"vscode"` (`127.0.0.1:3000`, hỗ trợ WebSocket).
+- **Trả về `HTTP 404 Not Found`** ngay lập tức khi: truy cập gốc `/`, truy cập đường dẫn `/404` (hoặc cấu hình `"path": "/404"`), hoặc dịch vụ cha / `sub_web` tương ứng đang đặt `"enabled": false`. Nếu dịch vụ đang `enabled=true` nhưng backend chưa chạy sẽ trả về `502 Bad Gateway`.
 
 ---
 
@@ -157,6 +249,23 @@ Quyền yêu cầu: `mjt.admin` (mặc định `OP`).
 | `/mjt restart` | Yêu cầu khởi động lại PRoot (xác nhận bằng `/mjt confirm` hoặc `/mjt cancel`) |
 | `/mjt reload` | Nạp lại cấu hình `mjt.conf`, `startup-commands.sh`, `config/service.conf`, `config/network.json` |
 | `/mjt stop-os` | Dừng tiến trình PRoot Linux đang chạy |
+
+---
+
+## Báo lỗi & Đóng góp
+
+Nếu gặp lỗi trong quá trình cài đặt, vận hành hoặc muốn đóng góp ý tưởng cải thiện dự án, vui lòng mở một báo cáo tại **[GitHub Issues](https://github.com/mjt-project/mjt-box/issues)** và cung cấp đầy đủ thông tin sau để được hỗ trợ nhanh nhất:
+
+1. **Phiên bản & Chế độ chạy**: Phiên bản MJT Box đang dùng (vd: `v0.2.1`) và chế độ `Standalone` hay `Paper/Spigot Plugin`.
+2. **Thông tin môi trường**: Hệ điều hành máy chủ (Linux, Docker/Panel, Termux, WSL, Windows), kiến trúc CPU (`x86_64`, `aarch64`...), distro PRoot đang chạy và phiên bản Java (`java -version`).
+3. **Các bước tái hiện lỗi**: Câu lệnh đã nhập, đường dẫn URL đã truy cập hoặc thao tác cụ thể gây ra lỗi.
+4. **Nhật ký lỗi (Logs)**: Toàn bộ thông báo lỗi / stack trace trên console, kết quả `/mjt status` hoặc `/mjt log` (nếu có).
+5. **Tệp cấu hình liên quan**: Nội dung `mjt.conf`, `config/service.conf`, `config/network.json`.
+
+> [!CAUTION]
+> **Bảo mật thông tin trước khi báo lỗi:** Tuyệt đối **che hoặc xóa `password`**, khóa SSH (`.keys/`), địa chỉ/token API nhạy cảm trong tệp cấu hình và log trước khi đăng tải công khai lên GitHub Issues.
+
+Mọi phản hồi, báo lỗi và Pull Request đóng góp mã nguồn đều rất đáng trân trọng để giúp **MJT Box** ổn định và hoàn thiện hơn.
 
 ---
 

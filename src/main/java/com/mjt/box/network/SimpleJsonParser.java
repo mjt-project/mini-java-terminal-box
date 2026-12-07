@@ -1,16 +1,57 @@
 package com.mjt.box.network;
 
+import java.util.AbstractMap;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
  * Bộ phân tích JSON đệ quy thuần Java (Zero-Dependency).
- * Hỗ trợ đầy đủ JSON chuẩn RFC 8259 (giữ nguyên thứ tự key bằng LinkedHashMap),
- * đồng thời bỏ qua comment (//, /* * /) và dấu phẩy thừa nếu người dùng sửa tay.
+ * Hỗ trợ đầy đủ JSON chuẩn RFC 8259 (giữ nguyên thứ tự và cả key trùng lặp qua JsonObjectNode),
+ * đồng thời bỏ qua comment (//, #, /* * /) và dấu phẩy thừa nếu người dùng sửa tay.
  */
 public class SimpleJsonParser {
+
+    /**
+     * Object JSON giữ đồng thời Map tiêu chuẩn và danh sách entry theo đúng thứ tự khai báo
+     * để bảo toàn các khóa trùng tên (ví dụ nhiều khối sub_web trùng tên trong cùng dịch vụ web).
+     */
+    public static final class JsonObjectNode extends LinkedHashMap<String, Object> {
+        private final List<Map.Entry<String, Object>> orderedEntries = new ArrayList<>();
+
+        public void appendEntry(String key, Object value) {
+            orderedEntries.add(new AbstractMap.SimpleImmutableEntry<>(key, value));
+            super.put(key, value);
+        }
+
+        public List<Map.Entry<String, Object>> getOrderedEntries() {
+            return Collections.unmodifiableList(orderedEntries);
+        }
+
+        @Override
+        public Object remove(Object key) {
+            orderedEntries.removeIf(e -> key == null ? e.getKey() == null : key.equals(e.getKey()));
+            return super.remove(key);
+        }
+
+        @Override
+        public void clear() {
+            orderedEntries.clear();
+            super.clear();
+        }
+    }
+
+    public static List<Map.Entry<String, Object>> entriesOf(Map<String, Object> map) {
+        if (map == null || map.isEmpty()) {
+            return Collections.emptyList();
+        }
+        if (map instanceof JsonObjectNode) {
+            return ((JsonObjectNode) map).getOrderedEntries();
+        }
+        return new ArrayList<>(map.entrySet());
+    }
 
     private final String src;
     private int pos;
@@ -46,7 +87,7 @@ public class SimpleJsonParser {
     }
 
     private Map<String, Object> parseMap() {
-        Map<String, Object> map = new LinkedHashMap<>();
+        JsonObjectNode map = new JsonObjectNode();
         pos++; // '{'
         while (pos < src.length()) {
             skipWhitespaceAndComments();
@@ -66,7 +107,7 @@ public class SimpleJsonParser {
                 pos++;
             }
             Object val = parseValue();
-            map.put(key, val);
+            map.appendEntry(key, val);
 
             skipWhitespaceAndComments();
             if (pos < src.length() && (src.charAt(pos) == ',' || src.charAt(pos) == ';')) {
@@ -200,8 +241,8 @@ public class SimpleJsonParser {
             char c = src.charAt(pos);
             if (Character.isWhitespace(c)) {
                 pos++;
-            } else if (c == '/' && pos + 1 < src.length() && src.charAt(pos + 1) == '/') {
-                pos += 2;
+            } else if (c == '#' || (c == '/' && pos + 1 < src.length() && src.charAt(pos + 1) == '/')) {
+                pos += (c == '#') ? 1 : 2;
                 while (pos < src.length() && src.charAt(pos) != '\n') {
                     pos++;
                 }

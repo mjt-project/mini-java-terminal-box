@@ -4,6 +4,25 @@ Tất cả các thay đổi đáng chú ý của **MJT Box** đều được ghi
 
 ---
 
+## [0.2.1] - 2026-12-07
+
+### Added
+- **Định tuyến nhóm dịch vụ Web phân cấp trong `tcp` (`SmartMultiplexer` & `NetworkConfig`)**:
+  - Hỗ trợ khai báo nhóm dịch vụ web trực tiếp trong khối `tcp` (ví dụ `web_a` chứa `sub_weba`, `about`), dịch vụ web phẳng (như `vscode`), và tương thích khối `web_port` cũ.
+  - Hỗ trợ giữ nguyên các khóa `sub_web` / dịch vụ trùng tên theo đúng thứ tự khai báo qua `JsonObjectNode` và bỏ qua comment `#` trong `SimpleJsonParser` để nhóm các backend/đường dẫn dùng chung URL.
+  - Hỗ trợ cờ `web_main=true` làm trang chính của mỗi nhóm dịch vụ web (tự chuyển hướng `302 Found` từ `/web_a/` sang `/web_a/sub_weba`) và giải quyết `"listen_port": "auto"` theo cổng của `web_main`; loại bỏ hoàn toàn các trường `group` / `group_member` dư thừa (nhóm được xác định trực tiếp qua tên dịch vụ).
+- **Kiểm thử tích hợp (`ServiceIntegrationTest`)**: Bổ sung kịch bản kiểm thử định tuyến tên dịch vụ (`web_home`, `web_about`, `vscode`), nhóm phân cấp (`web_a`/`sub_weba`/`about`), khóa trùng tên, `#` comment, chuyển hướng `Location:`, cô lập lỗi `502` và phản hồi `404`.
+
+### Changed
+- **Quy tắc ánh xạ URL & xử lý `HTTP 404 Not Found` / `502 Bad Gateway`**:
+  - Chuẩn hóa đường dẫn truy cập dạng `http://<host>:<port>/<tên_dịch_vụ>/<sub_web>[/<path>]` và dịch vụ phẳng `/<tên_dịch_vụ>[/<path>]`.
+  - Luôn trả về trực tiếp `HTTP/1.1 404 Not Found` khi truy cập gốc `/`, đường dẫn `/404`, cấu hình `"path": "/404"`, hoặc khi dịch vụ cha / `sub_web` đang đặt `"enabled": false`.
+  - Viết lại header `Location: /...` kèm tiền tố dịch vụ khi backend redirect nội bộ, cô lập kết nối HTTP (`Connection: close`) giữa các dịch vụ web khác nhau (giữ nguyên WebSocket cho `vscode`) và trả về `502 Bad Gateway` khi dịch vụ bật nhưng backend chưa phản hồi.
+- Cập nhật tên tệp phát hành Maven/Shade tương ứng lên `target/mjt-box_0.2.1.jar`.
+- Chuẩn hóa log và tên hiển thị hệ thống thành `Smart Multiplexer` (bỏ hậu tố `v4` và `[PrimaryMux]`).
+
+---
+
 ## [0.2.0] - 2026-12-07
 
 ### Added
@@ -20,7 +39,7 @@ Tất cả các thay đổi đáng chú ý của **MJT Box** đều được ghi
   - Hỗ trợ cấp phát PTY thật theo thứ tự `guest-python3` → `host-python3` (bọc ngoài PRoot cho các rootfs tối giản như Alpine) → `script` → `pipe` fallback.
   - Chuẩn hóa dấu nhắc mặc định thành `<username>@mjt-box:<cwd>$ ` (hoặc `>`) với thư mục gốc khởi chạy của MJT Box (`/workspace`) làm `HOME`.
   - Xử lý tín hiệu ngắt `Ctrl+C` (`SIGINT` cho tiến trình con), xóa màn hình `Ctrl+L` và lịch sử lệnh bằng phím mũi tên trên cả chế độ PTY thật và chế độ dự phòng Pipe.
-- **Smart Multiplexer v4 và FTP Passive**:
+- **Smart Multiplexer (SSH/SFTP & FTP Passive)**:
   - Tách biệt nhận diện phiên SSH/SFTP với phiên FTP trên Tầng 1, bổ sung giải cứu gói SSH tới chậm và cho phép kết nối lại / đa phiên đồng thời ổn định hơn.
   - Mở bind Passive FTP trên `0.0.0.0` và tắt kiểm tra lệch IP nguồn khi đi qua SmartMultiplexer (đồng thời ghi chú sử dụng SFTP `sftp://` trên FileZilla đối với các máy chủ chỉ mở 1 cổng duy nhất).
 
@@ -32,4 +51,4 @@ Tất cả các thay đổi đáng chú ý của **MJT Box** đều được ghi
 - **Dual-Mode Single JAR**: Hỗ trợ chạy đồng thời ở chế độ Standalone CLI và Minecraft Server Plugin (`MJTBox` cho Bukkit / CraftBukkit / SpigotMC / Paper / Purpur), kèm tự tránh trùng `server-port`.
 - **Rootless Linux Provisioning**: Tự tải PRoot tĩnh và rootfs (`ubuntu-22.04`, `alpine-3.24`, `debian-bullseye`) theo kiến trúc CPU, giải nén nguyên tử và tự dự phòng giải nén `.tar.xz` khi host thiếu `xz`.
 - **Startup Commands & Safe Restart**: Hỗ trợ `startup-commands.sh` và xác nhận Có/Không khi chạy `mjt-restart` hoặc `/mjt restart`.
-- **Smart Multiplexer v4 + Mini AI + MCPE NetherNet**: Bộ dồn kênh 3 tầng TCP/UDP trên 1 cổng duy nhất hỗ trợ HTTP Path, Minecraft Java và Bedrock.
+- **Smart Multiplexer + Mini AI + MCPE NetherNet**: Bộ dồn kênh 3 tầng TCP/UDP trên 1 cổng duy nhất hỗ trợ HTTP Path, Minecraft Java và Bedrock.

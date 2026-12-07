@@ -204,7 +204,7 @@ public class ServiceManager {
                         primarySshServer.getActualBoundPort(),
                         false,
                         "tcp",
-                        false, "", "", "/"));
+                        false, "/"));
             }
         }
 
@@ -218,7 +218,7 @@ public class ServiceManager {
                     dedicatedSftpServer.getActualBoundPort(),
                     false,
                     "tcp",
-                    false, "", "", "/"));
+                    false, "/"));
         }
 
         if (ftpServer != null && ftpServer.isRunning()
@@ -231,7 +231,7 @@ public class ServiceManager {
                     ftpServer.getActualBoundPort(),
                     false,
                     "tcp",
-                    false, "", "", "/"));
+                    false, "/"));
         }
 
         return endpoints;
