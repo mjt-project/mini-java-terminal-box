@@ -179,4 +179,4 @@ MJT Box là công cụ điều phối độc lập. Ở chế độ runtime, ph�
 | Debian Minimal RootFS | Debian Free Software Guidelines (DFSG) | https://www.debian.org/ |
 | Apache MINA SSHD & FtpServer | Apache-2.0 | https://mina.apache.org/ |
 
-Mã nguồn của **MJT Box** được phát hành theo giấy phép **Apache License 2.0** — xem chi tiết tại [LICENSE](LICENSE).
+Mã nguồn của **MJT Box** được phát hành theo giấy phép **GPLv3* — xem chi tiết tại [LICENSE](LICENSE).
