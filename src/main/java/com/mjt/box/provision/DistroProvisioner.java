@@ -3,6 +3,7 @@ package com.mjt.box.provision;
 import com.mjt.box.boot.HardwareProber;
 import com.mjt.box.boot.HardwareProber.HostProfile;
 import com.mjt.box.config.MjtPaths;
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.registry.DistroManager;
 import com.mjt.box.registry.DistroManifest;
 import com.mjt.box.ui.OutputLogger;
@@ -51,7 +52,7 @@ public class DistroProvisioner {
         // 1. Đối chiếu ID để lấy khuôn mẫu (Manifest)
         DistroManifest manifest = getManifestById(distroId);
 
-        OutputLogger.info("Bắt đầu tiến trình cấp phát tài nguyên cho: " + manifest.getDisplayName());
+        OutputLogger.info(I18n.t("provision.start", manifest.getDisplayName()));
 
         // 2. Chuẩn bị lõi thực thi PRoot (ưu tiên bản 5.4+ hỗ trợ statx cho Java 21/25)
         ensureCompatibleProot();
@@ -66,13 +67,11 @@ public class DistroProvisioner {
         File rootfsDir = MjtPaths.resolve(targetDirName);
 
         if (rootfsDir.exists() && !isRootfsHealthy(rootfsDir, manifest.getShellPath())) {
-            OutputLogger.warning("Phát hiện thư mục Rootfs bị lỗi hoặc giải nén dở ("
-                    + targetDirName + "). Đang dọn sạch để cài đặt lại...");
+            OutputLogger.warning(I18n.t("provision.rootfs.corrupt", targetDirName));
             deleteRecursively(rootfsDir);
         }
 
         if (!isRootfsHealthy(rootfsDir, manifest.getShellPath())) {
-            // Lấy URL và trích xuất tên file (VD: ubuntu-base.tar.gz)
             String rootfsUrl = manifest.getDownloadUrl();
             String fileName = rootfsUrl.substring(rootfsUrl.lastIndexOf('/') + 1);
             File archiveFile = MjtPaths.resolveInMjtDir("tmp/" + fileName);
@@ -81,13 +80,11 @@ public class DistroProvisioner {
             }
 
             if (!archiveFile.exists() || archiveFile.length() == 0) {
-                OutputLogger.info("Đang kết nối đến máy chủ kho lưu trữ gốc...");
+                OutputLogger.info(I18n.t("provision.connecting"));
                 downloadFile(rootfsUrl, archiveFile.toPath(), manifest.getDisplayName());
             }
 
-            // Giải nén vào thư mục tạm .tmp, chỉ đổi tên thành rootfsDir sau khi xác minh
-            // thành công
-            OutputLogger.info("Đang bung nén không gian bộ nhớ (Quá trình này có thể mất vài phút)...");
+            OutputLogger.info(I18n.t("provision.extracting"));
             File stagingDir = MjtPaths.resolve(targetDirName + ".tmp");
             deleteRecursively(stagingDir);
             stagingDir.mkdirs();
@@ -96,8 +93,7 @@ public class DistroProvisioner {
             try {
                 extractArchive(archiveFile, stagingDir);
                 if (!isRootfsHealthy(stagingDir, manifest.getShellPath())) {
-                    throw new RuntimeException("Giải nén kết thúc nhưng không tìm thấy hệ thống tệp gốc hoặc shell ("
-                            + manifest.getShellPath() + ").");
+                    throw new RuntimeException(I18n.t("provision.extract_missing_shell", manifest.getShellPath()));
                 }
                 Files.move(stagingDir.toPath(), rootfsDir.toPath(), StandardCopyOption.REPLACE_EXISTING);
                 extractedOk = true;
@@ -106,7 +102,7 @@ public class DistroProvisioner {
                     deleteRecursively(stagingDir);
                 }
             }
-            OutputLogger.success("Khởi tạo không gian hệ điều hành thành công.");
+            OutputLogger.success(I18n.t("provision.success"));
 
             // Dọn dẹp rác (Xóa file nén sau khi bung xong để tiết kiệm dung lượng)
             archiveFile.delete();
@@ -239,7 +235,7 @@ public class DistroProvisioner {
         try {
             resolveProotExecutable(true);
         } catch (Exception e) {
-            OutputLogger.warning("Không thể nâng cấp PRoot tự động (sẽ dùng bản hiện có): " + e.getMessage());
+            OutputLogger.warning(I18n.t("provision.proot.upgrade_warn", e.getMessage()));
         }
     }
 
@@ -258,15 +254,15 @@ public class DistroProvisioner {
                 return termuxProot;
             }
             if (allowDownloadOrInstall) {
-                OutputLogger.info("Môi trường Termux chưa cài 'proot' chuẩn Android. Đang cài tự động qua 'pkg install -y proot'...");
+                OutputLogger.info(I18n.t("provision.termux.installing"));
                 if (tryInstallTermuxProot(profile)) {
                     termuxProot = findTermuxNativeProot(profile);
                     if (termuxProot != null) {
-                        OutputLogger.success("Đã cài và kích hoạt PRoot chuẩn Termux: " + termuxProot.getAbsolutePath());
+                        OutputLogger.success(I18n.t("provision.termux.installed", termuxProot.getAbsolutePath()));
                         return termuxProot;
                     }
                 }
-                OutputLogger.warning("Không cài được gói 'proot' qua Termux pkg. Chuyển sang tải PRoot static cho " + targetArch + "...");
+                OutputLogger.warning(I18n.t("provision.termux.pkg_fail", targetArch));
             }
         }
 
@@ -286,22 +282,21 @@ public class DistroProvisioner {
         }
 
         if (prootFile.exists() && prootFile.length() > 0) {
-            OutputLogger.warning("Lõi PRoot hiện có không khớp kiến trúc (" + targetArch
-                    + ") hoặc bản cũ chưa hỗ trợ syscall statx. Đang tải bản chuẩn...");
+            OutputLogger.warning(I18n.t("provision.proot.mismatch", targetArch));
         } else {
-            OutputLogger.warning("Thiếu lõi PRoot. Đang truy xuất PRoot mới (" + targetArch + ", hỗ trợ statx)...");
+            OutputLogger.warning(I18n.t("provision.proot.missing", targetArch));
         }
 
         try {
             installModernProot(prootFile, markerFile, profile);
             prootFile.setExecutable(true, false);
-            OutputLogger.success("Đã sẵn sàng lõi ảo hóa PRoot [" + targetArch + "] (hỗ trợ Java 11/17/21/25).");
+            OutputLogger.success(I18n.t("provision.proot.ready", targetArch));
             return prootFile;
         } catch (Exception downloadErr) {
             File systemFallback = findSystemProotIfCompatible(targetArch);
             if (systemFallback != null) {
-                OutputLogger.warning("Tải PRoot thất bại (" + downloadErr.getMessage()
-                        + "). Dùng tạm PRoot của hệ thống: " + systemFallback.getAbsolutePath());
+                OutputLogger.warning(I18n.t("provision.proot.download_fail_fallback",
+                        downloadErr.getMessage(), systemFallback.getAbsolutePath()));
                 return systemFallback;
             }
             throw downloadErr;
@@ -324,7 +319,7 @@ public class DistroProvisioner {
                     f.setExecutable(true, false);
                 }
                 if (canExecuteProotVersion(f)) {
-                    OutputLogger.info("Sử dụng lõi PRoot bản Termux chuẩn Android: " + f.getAbsolutePath());
+                    OutputLogger.info(I18n.t("provision.termux.using", f.getAbsolutePath()));
                     return f;
                 }
             }
@@ -390,7 +385,7 @@ public class DistroProvisioner {
     private static boolean isProotUsable(File prootFile, File markerFile, HostProfile profile) {
         if (profile.isLinuxKernel()
                 && !HardwareProber.isElfFileCompatibleWithArch(prootFile.toPath(), profile.getCpuArch())) {
-            OutputLogger.warning("Phát hiện file proot cũ không khớp kiến trúc CPU hiện tại (" + profile.getCpuArch() + ").");
+            OutputLogger.warning(I18n.t("provision.proot.old_arch", profile.getCpuArch()));
             return false;
         }
         return isProotUpToDate(prootFile, markerFile, profile.getCpuArch());
@@ -524,7 +519,7 @@ public class DistroProvisioner {
             prootFile.getParentFile().mkdirs();
         }
         String arch = profile.getCpuArch();
-        OutputLogger.info("Đang kết nối kho lưu trữ lõi PRoot cho CPU: " + arch
+        OutputLogger.info(I18n.t("provision.proot.connecting_repo", arch)
                 + " (" + profile.getEnvironment().getDisplayName() + ")");
 
         // 1. Ưu tiên proot-static (v5.4.0+) từ kho Alpine Community (hỗ trợ x86_64, aarch64, armv7, armhf, x86)
@@ -536,22 +531,21 @@ public class DistroProvisioner {
             return;
         } catch (Exception e) {
             alpineError = e;
-            OutputLogger.warning(
-                    "Không lấy được proot-static từ Alpine CDN (" + e.getMessage() + "), thử nguồn dự phòng...");
+            OutputLogger.warning(I18n.t("provision.proot.alpine_warn", e.getMessage()));
         }
 
         // 2. Dự phòng x86_64 từ GitLab CI chính thức của PRoot (hỗ trợ statx)
         if ("x86_64".equals(arch)) {
             File tmpGitLab = new File(prootFile.getParentFile(), prootFile.getName() + ".gitlab.tmp");
             try {
-                downloadFile(PROOT_GITLAB_X64_URL, tmpGitLab.toPath(), "Lõi PRoot (GitLab CI)");
+                downloadFile(PROOT_GITLAB_X64_URL, tmpGitLab.toPath(), "PRoot (GitLab CI)");
                 if (HardwareProber.isElfFileCompatibleWithArch(tmpGitLab.toPath(), arch)) {
                     Files.move(tmpGitLab.toPath(), prootFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
                     writeProotMarkerQuietly(markerFile, "arch=" + arch + "|gitlab-ci:statx");
                     return;
                 }
             } catch (Exception e) {
-                OutputLogger.warning("Nguồn PRoot GitLab CI tạm thời lỗi: " + e.getMessage());
+                OutputLogger.warning(I18n.t("provision.proot.gitlab_warn", e.getMessage()));
             } finally {
                 try { Files.deleteIfExists(tmpGitLab.toPath()); } catch (IOException ignored) {}
             }
@@ -561,9 +555,9 @@ public class DistroProvisioner {
         File tmpLegacy = new File(prootFile.getParentFile(), prootFile.getName() + ".legacy.tmp");
         try {
             String legacyUrl = fetchLegacyProotUrl(arch);
-            downloadFile(legacyUrl, tmpLegacy.toPath(), "Lõi PRoot (Legacy Fallback)");
+            downloadFile(legacyUrl, tmpLegacy.toPath(), "PRoot (Legacy Fallback)");
             if (!HardwareProber.isElfFileCompatibleWithArch(tmpLegacy.toPath(), arch)) {
-                throw new IOException("Binary tải về không khớp kiến trúc ELF " + arch);
+                throw new IOException(I18n.t("provision.proot.elf_mismatch", arch));
             }
             Files.move(tmpLegacy.toPath(), prootFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
             writeProotMarkerQuietly(markerFile, "arch=" + arch + "|legacy");
@@ -595,18 +589,18 @@ public class DistroProvisioner {
         File extractedTmp = new File(tmpDir, targetFile.getName() + ".extract.tmp");
 
         try {
-            downloadFile(repoUrl + "APKINDEX.tar.gz", indexGzFile.toPath(), "Chỉ mục " + displayPrefix + " (Alpine)");
+            downloadFile(repoUrl + "APKINDEX.tar.gz", indexGzFile.toPath(), displayPrefix + " APKINDEX");
             byte[] indexBytes;
             try (InputStream is = new BufferedInputStream(Files.newInputStream(indexGzFile.toPath()))) {
                 indexBytes = extractTarGzEntry(is, "APKINDEX");
             }
             if (indexBytes == null) {
-                throw new IOException("Không tìm thấy APKINDEX trong kho Alpine " + repoSection + "/" + alpineArch);
+                throw new IOException(I18n.t("provision.alpine.apkindex_missing", repoSection, alpineArch));
             }
 
             String version = parseApkPackageVersion(new String(indexBytes, StandardCharsets.UTF_8), packageName);
             if (version == null) {
-                throw new IOException("Không tìm thấy gói " + packageName + " cho kiến trúc " + alpineArch);
+                throw new IOException(I18n.t("provision.alpine.pkg_missing", packageName, alpineArch));
             }
 
             String apkName = packageName + "-" + version + ".apk";
@@ -617,12 +611,12 @@ public class DistroProvisioner {
                 binBytes = extractTarGzEntry(is, innerBinaryPath);
             }
             if (binBytes == null || binBytes.length < minBytes) {
-                throw new IOException("Không trích xuất được " + innerBinaryPath + " từ " + apkName);
+                throw new IOException(I18n.t("provision.alpine.extract_fail", innerBinaryPath, apkName));
             }
 
             Files.write(extractedTmp.toPath(), binBytes);
             if (!HardwareProber.isElfFileCompatibleWithArch(extractedTmp.toPath(), normalizedArch)) {
-                throw new IOException("File " + innerBinaryPath + " trích xuất không khớp ELF kiến trúc " + normalizedArch);
+                throw new IOException(I18n.t("provision.alpine.elf_mismatch", innerBinaryPath, normalizedArch));
             }
             Files.move(extractedTmp.toPath(), targetFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
             return version;
@@ -768,7 +762,7 @@ public class DistroProvisioner {
         while (total < length) {
             int r = in.read(out, total, length - total);
             if (r == -1) {
-                throw new EOFException("Luồng tar.gz kết thúc sớm (cần " + length + " byte, nhận " + total + ")");
+                throw new EOFException(I18n.t("provision.tar.eof", length, total));
             }
             total += r;
         }
@@ -911,7 +905,7 @@ public class DistroProvisioner {
                     || detail.contains("corrupt")) {
                 archiveFile.delete();
             }
-            throw new RuntimeException("Lỗi bung nén Rootfs! Mã thoát: " + exitCode
+            throw new RuntimeException(I18n.t("provision.rootfs.extract_err", exitCode)
                     + (detail.isEmpty() ? "" : " | " + detail));
         }
     }
@@ -922,14 +916,14 @@ public class DistroProvisioner {
         }
 
         if (hasHostCommand("busybox unxz --help >/dev/null 2>&1")) {
-            OutputLogger.info("Host không có lệnh 'xz' — chuyển sang 'busybox unxz' để giải nén .tar.xz...");
+            OutputLogger.info(I18n.t("provision.xz.busybox"));
             return new ProcessBuilder("/bin/sh", "-c",
                     "busybox unxz -c \"$1\" | tar -xf - -C \"$2\"",
                     "_", archiveName, stagingName);
         }
 
         if (hasHostCommand("python3 -c \"import lzma\" >/dev/null 2>&1")) {
-            OutputLogger.info("Host không có lệnh 'xz' — chuyển sang 'python3 lzma' để giải nén .tar.xz...");
+            OutputLogger.info(I18n.t("provision.xz.python"));
             return new ProcessBuilder("/bin/sh", "-c",
                     "python3 -c 'import lzma,sys,shutil; f=lzma.open(sys.argv[1]); shutil.copyfileobj(f,sys.stdout.buffer)' \"$1\" | tar -xf - -C \"$2\"",
                     "_", archiveName, stagingName);
@@ -960,7 +954,7 @@ public class DistroProvisioner {
         boolean validBusybox = busyboxBin.exists() && busyboxBin.length() > 0
                 && HardwareProber.isElfFileCompatibleWithArch(busyboxBin.toPath(), arch);
         if (!validBusybox) {
-            OutputLogger.warning("Host thiếu 'xz'. Đang tải static BusyBox (" + arch + ") để giải nén file .tar.xz...");
+            OutputLogger.warning(I18n.t("provision.xz.downloading", arch));
             try {
                 fetchAlpineApkBinary("main", "busybox-static", "bin/busybox.static",
                         arch, busyboxBin, "BusyBox Static", 100_000);
@@ -1027,7 +1021,7 @@ public class DistroProvisioner {
         for (DistroManifest d : distros) {
             if (d.getId().toLowerCase(Locale.ROOT).startsWith(familyPrefix)) {
                 if (!d.getId().equalsIgnoreCase(query)) {
-                    OutputLogger.info("Ánh xạ bí danh '" + query + "' → '" + d.getId() + "'.");
+                    OutputLogger.info(I18n.t("provision.alias.mapped", query, d.getId()));
                 }
                 return d;
             }
@@ -1039,8 +1033,7 @@ public class DistroProvisioner {
                 validIds.append(", ");
             validIds.append(d.getId());
         }
-        throw new RuntimeException("Lỗi cấu trúc: Không tìm thấy dữ liệu cho ID '" + query
-                + "'. Các ID hợp lệ: [" + validIds + "]");
+        throw new RuntimeException(I18n.t("provision.distro.not_found", query) + " [" + validIds + "]");
     }
 
     private static void downloadFile(String url, Path target, String taskName) throws Exception {
@@ -1055,7 +1048,7 @@ public class DistroProvisioner {
         HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
 
         if (response.statusCode() != 200) {
-            throw new IOException("Máy chủ từ chối kết nối HTTP: " + response.statusCode());
+            throw new IOException(I18n.t("provision.http.rejected", response.statusCode()));
         }
 
         long totalBytes = response.headers().firstValueAsLong("Content-Length").orElse(-1);
@@ -1077,7 +1070,7 @@ public class DistroProvisioner {
                 }
             }
             if (Files.size(tempTarget) <= 0) {
-                throw new IOException("File tải về bị rỗng: " + taskName);
+                throw new IOException(I18n.t("provision.download.empty", taskName));
             }
             Files.move(tempTarget, target, StandardCopyOption.REPLACE_EXISTING);
             completed = true;
@@ -1091,7 +1084,7 @@ public class DistroProvisioner {
         }
 
         OutputLogger.finishProgress();
-        OutputLogger.success("Tải hoàn tất: " + taskName);
+        OutputLogger.success(I18n.t("provision.download.done", taskName));
     }
 
     private static String fetchLegacyProotUrl(String arch) {
@@ -1106,6 +1099,6 @@ public class DistroProvisioner {
             return "https://raw.githubusercontent.com/proot-me/proot-static-build/master/static/proot-arm";
         }
 
-        throw new RuntimeException("Kiến trúc CPU không được hỗ trợ: " + arch);
+        throw new RuntimeException(I18n.t("provision.arch.unsupported", arch));
     }
 }

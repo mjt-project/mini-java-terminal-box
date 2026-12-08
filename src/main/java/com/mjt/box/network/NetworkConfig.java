@@ -1,6 +1,7 @@
 package com.mjt.box.network;
 
 import com.mjt.box.config.MjtPaths;
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.ui.OutputLogger;
 
 import java.io.File;
@@ -115,7 +116,7 @@ public class NetworkConfig {
             } else if (legacyFile.isFile()) {
                 migrateLegacyConfig(legacyFile, configFile, LEGACY_CONFIG_FILE + ".bak");
             } else {
-                OutputLogger.warning("Không tìm thấy tệp cấu hình mạng. Đang khởi tạo " + CONFIG_FILE + "...");
+                OutputLogger.warning(I18n.t("netcfg.not_found", CONFIG_FILE));
                 createDefaultConfig();
             }
         }
@@ -139,11 +140,11 @@ public class NetworkConfig {
             if (!backup.exists()) {
                 legacyFile.renameTo(backup);
             }
-            OutputLogger.success("Đã di chuyển cấu hình mạng sang " + targetFile.getPath()
-                    + (hadService ? " (đã bỏ mục 'service' vì chuyển sang config/service.conf)" : ""));
+            OutputLogger.success(I18n.t("netcfg.migrated", targetFile.getPath(),
+                    hadService ? I18n.t("netcfg.migrated_svc_note") : ""));
         } catch (Exception e) {
-            OutputLogger.warning("Không thể di chuyển " + legacyFile.getPath() + ": " + e.getMessage()
-                    + ". Đang khởi tạo " + CONFIG_FILE + " mặc định.");
+            OutputLogger.warning(I18n.t("netcfg.migrate_fail",
+                    legacyFile.getPath(), e.getMessage(), CONFIG_FILE));
             createDefaultConfig();
         }
     }
@@ -153,7 +154,7 @@ public class NetworkConfig {
             String json = new String(Files.readAllBytes(configFile.toPath()), StandardCharsets.UTF_8);
             return parse(json);
         } catch (Exception e) {
-            OutputLogger.error("Lỗi đọc cấu hình mạng: " + e.getMessage());
+            OutputLogger.error(I18n.t("netcfg.read_err", e.getMessage()));
             return new NetworkConfig();
         }
     }
@@ -197,8 +198,7 @@ public class NetworkConfig {
 
         // ===== 2. Mục 'service' đã được tách sang config/service.conf =====
         if (root.containsKey("service")) {
-            OutputLogger.info("Lưu ý: Mục 'service' trong " + CONFIG_FILE
-                    + " đã chuyển sang config/service.conf.");
+            OutputLogger.info(I18n.t("netcfg.service_moved", CONFIG_FILE));
         }
 
         // ===== 3. AI Assistant =====
@@ -555,9 +555,9 @@ public class NetworkConfig {
         }
         try (FileOutputStream fos = new FileOutputStream(outFile)) {
             fos.write(defaultJson.getBytes(StandardCharsets.UTF_8));
-            OutputLogger.success("Đã tạo tệp cấu hình mạng mẫu: " + outFile.getPath());
+            OutputLogger.success(I18n.t("netcfg.created", outFile.getPath()));
         } catch (IOException e) {
-            OutputLogger.error("Không thể ghi tệp cấu hình mạng: " + e.getMessage());
+            OutputLogger.error(I18n.t("netcfg.write_err", e.getMessage()));
         }
     }
 

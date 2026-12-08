@@ -1,5 +1,6 @@
 package com.mjt.box.network;
 
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.network.multiplexer.MiniAiEngine;
 import com.mjt.box.network.multiplexer.SmartMultiplexer;
 import com.mjt.box.service.ServiceConfigManager;
@@ -52,12 +53,11 @@ public class VirtualNetworkManager {
         syncShellServices(this.config);
 
         if (!config.isEnabled()) {
-            OutputLogger.info("Mạng ảo MJT bị vô hiệu hóa (enabled=false trong "
-                    + NetworkConfig.CONFIG_FILE + "). Bỏ qua.");
+            OutputLogger.info(I18n.t("net.disabled", NetworkConfig.CONFIG_FILE));
             return;
         }
 
-        OutputLogger.section("MẠNG ẢO & SMART MULTIPLEXER", NetworkConfig.CONFIG_FILE);
+        OutputLogger.section(I18n.t("net.section.title"), NetworkConfig.CONFIG_FILE);
 
         int successCount = 0;
         int failCount = 0;
@@ -72,9 +72,9 @@ public class VirtualNetworkManager {
                 config.getAiOnlineModel()
             );
 
-            OutputLogger.info("Mini AI Engine: " + (config.isAiEnabled()
-                ? (config.isAiOnlineEnabled() ? "Offline + Online Fallback" : "Offline 100% (Zero-Dependency)")
-                : "Đã tắt"));
+            OutputLogger.info(I18n.t("net.miniai.prefix", config.isAiEnabled()
+                ? (config.isAiOnlineEnabled() ? I18n.t("net.miniai.hybrid") : I18n.t("net.miniai.offline"))
+                : I18n.t("net.miniai.off")));
 
             try {
                 this.smartMultiplexer = new SmartMultiplexer(
@@ -94,8 +94,7 @@ public class VirtualNetworkManager {
                 smartMultiplexer.start();
                 successCount++;
             } catch (IOException e) {
-                OutputLogger.error("Không thể khởi động Smart Multiplexer trên cổng "
-                    + config.getSmartMultiplexerPort() + ": " + e.getMessage());
+                OutputLogger.error(I18n.t("net.mux.fail", config.getSmartMultiplexerPort(), e.getMessage()));
                 failCount++;
             }
         }
@@ -103,7 +102,7 @@ public class VirtualNetworkManager {
         // ===== 2. PORT FORWARDING ĐỘC LẬP (NẾU CÓ) =====
         for (PortMapping mapping : config.getMappings()) {
             if (!mapping.isEnabled()) {
-                OutputLogger.info("Bỏ qua mapping đã vô hiệu hóa: " + mapping.getName());
+                OutputLogger.info(I18n.t("net.mapping.disabled", mapping.getName()));
                 continue;
             }
             if (mapping.isTcp()) {
@@ -118,8 +117,8 @@ public class VirtualNetworkManager {
                     tcpForwarders.add(tcp);
                     successCount++;
                 } catch (IOException e) {
-                    OutputLogger.error("Không thể khởi động TCP [" + mapping.getName()
-                        + "] trên cổng " + mapping.getPublicPort() + ": " + e.getMessage());
+                    OutputLogger.error(I18n.t("net.mapping.tcp_fail",
+                        mapping.getName(), mapping.getPublicPort(), e.getMessage()));
                     failCount++;
                 }
             }
@@ -135,8 +134,8 @@ public class VirtualNetworkManager {
                     udpForwarders.add(udp);
                     successCount++;
                 } catch (IOException e) {
-                    OutputLogger.error("Không thể khởi động UDP [" + mapping.getName()
-                        + "] trên cổng " + mapping.getPublicPort() + ": " + e.getMessage());
+                    OutputLogger.error(I18n.t("net.mapping.udp_fail",
+                        mapping.getName(), mapping.getPublicPort(), e.getMessage()));
                     failCount++;
                 }
             }
@@ -154,12 +153,12 @@ public class VirtualNetworkManager {
         // ===== BÁO CÁO KẾT QUẢ =====
         OutputLogger.lightRule();
         if (successCount > 0) {
-            OutputLogger.success("Mạng ảo MJT đã sẵn sàng (dịch vụ hoạt động: " + successCount
-                + (failCount > 0 ? " | thất bại: " + failCount : "") + ")");
+            OutputLogger.success(I18n.t("net.ready", successCount,
+                failCount > 0 ? I18n.t("net.ready.fail_suffix", failCount) : ""));
         } else if (failCount > 0) {
-            OutputLogger.error("Không có dịch vụ mạng nào khởi động được!");
+            OutputLogger.error(I18n.t("net.none_started"));
         } else {
-            OutputLogger.warning("Không có dịch vụ mạng nào được kích hoạt.");
+            OutputLogger.warning(I18n.t("net.none_enabled"));
         }
 
         this.started = true;
@@ -177,7 +176,7 @@ public class VirtualNetworkManager {
         if (smartMultiplexer != null && smartMultiplexer.isUdpActive()
                 && cfg.getMinecraftRouterPort() == smartMultiplexer.getActualBoundPort()
                 && effectiveType.contains("udp")) {
-            OutputLogger.info("MC Router: Luồng UDP trên cổng " + muxPort + " đã do SmartMultiplexer [udp] đảm nhiệm.");
+            OutputLogger.info(I18n.t("net.mc.udp_mux", muxPort));
             return true;
         }
         try {
@@ -193,8 +192,8 @@ public class VirtualNetworkManager {
             minecraftRouter.start();
             return true;
         } catch (IOException e) {
-            OutputLogger.error("Không thể khởi động Minecraft Router ("
-                + cfg.getMinecraftRouterType() + "): " + e.getMessage());
+            OutputLogger.error(I18n.t("net.mc.fail",
+                cfg.getMinecraftRouterType(), cfg.getMinecraftRouterPort(), e.getMessage()));
             this.minecraftRouter = null;
             return false;
         }
@@ -228,8 +227,8 @@ public class VirtualNetworkManager {
             long lastSize = configFile.length();
             String lastServiceFp = ServiceConfigManager.computeFingerprint();
 
-            OutputLogger.info("Hot-Reload: Đang theo dõi " + NetworkConfig.CONFIG_FILE
-                + " và " + ServiceConfigManager.SERVICE_CONFIG_FILE + " (cập nhật tự động mỗi 3 giây)");
+            OutputLogger.info(I18n.t("net.hotreload.watching",
+                NetworkConfig.CONFIG_FILE, ServiceConfigManager.SERVICE_CONFIG_FILE));
 
             while (hotReloadRunning) {
                 try {
@@ -319,14 +318,14 @@ public class VirtualNetworkManager {
 
             this.config = newConfig;
         } catch (Exception e) {
-            OutputLogger.error("Hot-Reload: Lỗi đọc config mới: " + e.getMessage());
+            OutputLogger.error(I18n.t("net.hotreload.err", e.getMessage()));
         }
     }
 
     public void stop() {
         if (!started) return;
 
-        OutputLogger.info("Đang dừng hệ thống mạng ảo MJT...");
+        OutputLogger.info(I18n.t("net.stopping"));
 
         hotReloadRunning = false;
         if (hotReloadThread != null) hotReloadThread.interrupt();
@@ -347,7 +346,7 @@ public class VirtualNetworkManager {
             minecraftRouter = null;
         }
 
-        OutputLogger.success("Mạng ảo MJT đã dừng hoàn toàn.");
+        OutputLogger.success(I18n.t("net.stopped"));
         this.started = false;
     }
 

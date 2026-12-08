@@ -7,10 +7,10 @@ author: MJT
 description: MJT Box - Virtual Network Manager & Rootless Linux Sandbox
 commands:
   mjt:
-    description: Quan ly MJT Box (mang ao va Linux PRoot) trong Paper
-    usage: /mjt <status|reload|setup|boot|restart|confirm|cancel|exec|log|stop-os>
+    description: Manage MJT Box (Virtual Network and Linux PRoot) in Paper/Spigot
+    usage: /mjt <status|reload|lang|setup|boot|restart|confirm|cancel|exec|log|stop-os>
     permission: mjt.admin
 permissions:
   mjt.admin:
-    description: Quyen quan tri MJT Box
+    description: MJT Box administration permission
     default: op

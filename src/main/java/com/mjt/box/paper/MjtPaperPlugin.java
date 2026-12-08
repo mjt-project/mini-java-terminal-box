@@ -6,6 +6,7 @@ import com.mjt.box.config.ConfigManager;
 import com.mjt.box.config.MjtPaths;
 import com.mjt.box.config.StartupScriptManager;
 import com.mjt.box.engine.ProotOrchestrator;
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.network.NetworkConfig;
 import com.mjt.box.network.VirtualNetworkManager;
 import com.mjt.box.registry.DistroManager;
@@ -54,12 +55,14 @@ public class MjtPaperPlugin extends JavaPlugin {
             return;
         }
         initPathsAndLogger();
+        applyConfiguredLanguage();
+        I18n.ensureLangFiles();
         ConfigManager.loadConfig();
         ServiceConfigManager.ensureConfigLayout();
         NetworkConfig.ensureConfigFile();
         StartupScriptManager.ensureStartupFile();
-        OutputLogger.info("MJTBox (" + DistroManager.getMjtBoxReleaseLabel()
-                + ") đã nạp cấu hình tại: " + MjtPaths.getBaseDir().getAbsolutePath());
+        OutputLogger.info(I18n.t("paper.loaded",
+                DistroManager.getMjtBoxReleaseLabel(), MjtPaths.getBaseDir().getAbsolutePath()));
     }
 
     @Override
@@ -70,6 +73,8 @@ public class MjtPaperPlugin extends JavaPlugin {
         }
         this.shuttingDown = false;
         initPathsAndLogger();
+        applyConfiguredLanguage();
+        I18n.ensureLangFiles();
         ConfigManager.loadConfig();
         ServiceConfigManager.ensureConfigLayout();
         NetworkConfig.ensureConfigFile();
@@ -78,8 +83,8 @@ public class MjtPaperPlugin extends JavaPlugin {
 
         String releaseLabel = DistroManager.getMjtBoxReleaseLabel();
         OutputLogger.banner(
-                "MJTBox Plugin (" + releaseLabel + ") — Virtual Network & PRoot Sandbox",
-                "Thư mục dữ liệu: " + MjtPaths.getBaseDir().getAbsolutePath());
+                I18n.t("paper.banner.title", releaseLabel),
+                I18n.t("paper.banner.subtitle", MjtPaths.getBaseDir().getAbsolutePath()));
 
         PluginCommand mjtCmd = getCommand("mjt");
         if (mjtCmd != null) {
@@ -122,7 +127,7 @@ public class MjtPaperPlugin extends JavaPlugin {
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (!sender.isOp() && !sender.hasPermission("mjt.admin")) {
-            sender.sendMessage("[MJT] Bạn không có quyền sử dụng lệnh này (mjt.admin).");
+            sender.sendMessage(I18n.t("paper.no_perm"));
             return true;
         }
 
@@ -135,6 +140,22 @@ public class MjtPaperPlugin extends JavaPlugin {
         switch (sub) {
             case "reload":
                 reloadPluginRuntime(sender);
+                return true;
+            case "lang":
+            case "language":
+                if (args.length < 2) {
+                    sender.sendMessage(I18n.t("paper.lang.usage"));
+                    return true;
+                }
+                String targetLang = I18n.normalizeLocale(args[1]);
+                if (targetLang == null) {
+                    sender.sendMessage(I18n.t("paper.lang.usage"));
+                    return true;
+                }
+                ConfigManager.updateLanguageSetting(targetLang);
+                I18n.setLocale(targetLang);
+                I18n.ensureLangFiles();
+                sender.sendMessage(I18n.t("paper.lang.changed"));
                 return true;
             case "setup":
             case "boot":
@@ -169,18 +190,18 @@ public class MjtPaperPlugin extends JavaPlugin {
                 return true;
             case "exec":
                 if (args.length < 2) {
-                    sender.sendMessage("[MJT] Cú pháp: /mjt exec <lệnh shell>");
+                    sender.sendMessage(I18n.t("paper.exec.usage"));
                     return true;
                 }
                 if (orchestrator == null || !orchestrator.isAlive()) {
-                    sender.sendMessage("[MJT] Môi trường Linux (PRoot) chưa khởi chạy.");
+                    sender.sendMessage(I18n.t("paper.proot_not_running"));
                     return true;
                 }
                 String shellCmd = String.join(" ", Arrays.copyOfRange(args, 1, args.length));
                 if (orchestrator.sendInput(shellCmd)) {
-                    sender.sendMessage("[MJT] Đã gửi lệnh vào container: " + shellCmd);
+                    sender.sendMessage(I18n.t("paper.exec.sent", shellCmd));
                 } else {
-                    sender.sendMessage("[MJT] Không thể gửi lệnh vào stdin của PRoot.");
+                    sender.sendMessage(I18n.t("paper.exec.fail"));
                 }
                 return true;
             case "log":
@@ -189,14 +210,13 @@ public class MjtPaperPlugin extends JavaPlugin {
             case "stop-os":
                 if (orchestrator != null && orchestrator.isAlive()) {
                     orchestrator.stopEnvironment();
-                    sender.sendMessage("[MJT] Đã gửi tín hiệu dừng môi trường PRoot.");
+                    sender.sendMessage(I18n.t("paper.stop_sent"));
                 } else {
-                    sender.sendMessage("[MJT] Không có phiên PRoot nào đang chạy.");
+                    sender.sendMessage(I18n.t("paper.stop_none"));
                 }
                 return true;
             default:
-                sender.sendMessage(
-                        "[MJT] Lệnh hỗ trợ: /mjt <status|reload|setup [distro]|restart|confirm|cancel|exec <cmd>|log [n]|stop-os>");
+                sender.sendMessage(I18n.t("paper.cmd_help"));
                 return true;
         }
     }
@@ -204,13 +224,23 @@ public class MjtPaperPlugin extends JavaPlugin {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
-            List<String> subs = Arrays.asList("status", "reload", "setup", "boot", "restart", "confirm", "cancel",
-                    "exec", "log", "stop-os");
+            List<String> subs = Arrays.asList("status", "reload", "lang", "setup", "boot", "restart",
+                    "confirm", "cancel", "exec", "log", "stop-os");
             List<String> matches = new ArrayList<>();
             String prefix = args[0].toLowerCase(Locale.ROOT);
             for (String s : subs) {
                 if (s.startsWith(prefix)) {
                     matches.add(s);
+                }
+            }
+            return matches;
+        }
+        if (args.length == 2 && ("lang".equalsIgnoreCase(args[0]) || "language".equalsIgnoreCase(args[0]))) {
+            List<String> matches = new ArrayList<>();
+            String prefix = args[1].toLowerCase(Locale.ROOT);
+            for (String code : new String[]{"en", "vi"}) {
+                if (code.startsWith(prefix)) {
+                    matches.add(code);
                 }
             }
             return matches;
@@ -281,32 +311,27 @@ public class MjtPaperPlugin extends JavaPlugin {
         if (cfg.isSmartMultiplexerEnabled() && cfg.getSmartMultiplexerPort() == paperPort) {
             int safePort = paperPort + 1;
             cfg.setSmartMultiplexerPort(safePort);
-            OutputLogger.warning("Phát hiện Paper sử dụng cổng server-port=" + paperPort
-                    + ". MJT tự động chuyển SmartMultiplexer sang cổng " + safePort
-                    + " để tránh xung đột với Paper (có thể đổi trong "
-                    + NetworkConfig.getConfigFilePath() + ").");
+            OutputLogger.warning(I18n.t("paper.port_conflict_mux",
+                    paperPort, safePort, NetworkConfig.getConfigFilePath()));
         }
 
         if (cfg.isMinecraftRouterEnabled() && cfg.getMinecraftRouterPort() == paperPort) {
             int safeRouterPort = cfg.isSmartMultiplexerEnabled() ? cfg.getSmartMultiplexerPort() + 1 : paperPort + 1;
             cfg.setMinecraftRouterPort(safeRouterPort);
-            OutputLogger.warning("Paper chiếm cổng " + paperPort
-                    + "; Minecraft Router của MJT được chuyển sang cổng " + safeRouterPort + ".");
+            OutputLogger.warning(I18n.t("paper.port_conflict_mc", paperPort, safeRouterPort));
         }
     }
 
     private void maybeAutoStartContainer() {
         if (!isLinuxHost()) {
-            OutputLogger.warning("Chế độ Plugin: Hệ điều hành host không phải Linux ("
-                    + System.getProperty("os.name") + "), bỏ qua PRoot container và chỉ chạy Mạng ảo MJT.");
+            OutputLogger.warning(I18n.t("paper.non_linux_skip", System.getProperty("os.name")));
             return;
         }
 
         boolean hasProfile = MjtPaths.resolveProfileFile().exists();
         String autoBoot = ConfigManager.get("auto-boot-os", "");
         if (!hasProfile && autoBoot.isEmpty()) {
-            OutputLogger.info(
-                    "Chế độ Plugin: Mạng ảo MJT đã bật. Chưa cấu hình auto-boot-os — dùng '/mjt setup <distroId>' hoặc đặt auto-boot-os trong mjt.conf nếu muốn chạy PRoot Linux nền.");
+            OutputLogger.info(I18n.t("paper.idle_hint"));
             return;
         }
 
@@ -315,8 +340,7 @@ public class MjtPaperPlugin extends JavaPlugin {
 
     private synchronized void startContainerAsync(String distroId, CommandSender notifyTarget) {
         if (!isLinuxHost()) {
-            String msg = "[MJT] PRoot Linux chỉ chạy được trên host Linux (hiện tại: " + System.getProperty("os.name")
-                    + ").";
+            String msg = I18n.t("paper.non_linux_cmd", System.getProperty("os.name"));
             if (notifyTarget != null)
                 notifyTarget.sendMessage(msg);
             else
@@ -325,7 +349,7 @@ public class MjtPaperPlugin extends JavaPlugin {
         }
 
         if (containerThread != null && containerThread.isAlive()) {
-            String msg = "[MJT] Tiến trình PRoot đang hoạt động sẵn rồi.";
+            String msg = I18n.t("paper.already_running");
             if (notifyTarget != null)
                 notifyTarget.sendMessage(msg);
             return;
@@ -349,21 +373,20 @@ public class MjtPaperPlugin extends JavaPlugin {
                     if (line.startsWith("[MJT-RESTART-PENDING]")) {
                         StartupScriptManager.consumeRestartMarker();
                         pendingRestartRequests.put("*", System.currentTimeMillis());
-                        OutputLogger.warning("[MJT] Nhận yêu cầu chạy lại '" + StartupScriptManager.STARTUP_FILE
-                                + "' từ trong container. Gõ '/mjt confirm' (Có) hoặc '/mjt cancel' (Không) để xác nhận!");
+                        OutputLogger.warning(I18n.t("paper.restart_pending", StartupScriptManager.STARTUP_FILE));
                     } else {
                         OutputLogger.info("[PRoot] " + line);
                     }
                 });
             } catch (Exception e) {
-                OutputLogger.error("Lỗi khởi chạy môi trường PRoot trong Plugin: " + e.getMessage());
+                OutputLogger.error(I18n.t("paper.boot_err", e.getMessage()));
             }
         }, "MJT-Paper-PRoot");
         this.containerThread.setDaemon(true);
         this.containerThread.start();
 
         if (notifyTarget != null) {
-            notifyTarget.sendMessage("[MJT] Đang khởi tạo/khởi động PRoot trong luồng nền (" + fallbackDistro + ")...");
+            notifyTarget.sendMessage(I18n.t("paper.boot_starting", fallbackDistro));
         }
     }
 
@@ -372,9 +395,8 @@ public class MjtPaperPlugin extends JavaPlugin {
         String key = getSenderKey(sender);
         pendingRestartRequests.put(key, System.currentTimeMillis());
         int cmdCount = StartupScriptManager.countExecutableLines();
-        sender.sendMessage("[MJT] XÁC NHẬN: Bạn muốn khởi động lại PRoot để chạy lại '"
-                + StartupScriptManager.STARTUP_FILE + "' (" + cmdCount + " dòng lệnh) không?");
-        sender.sendMessage("[MJT] Nhập '/mjt confirm' (Có) hoặc '/mjt cancel' (Không) trong vòng 60 giây.");
+        sender.sendMessage(I18n.t("paper.confirm.title", StartupScriptManager.STARTUP_FILE, cmdCount));
+        sender.sendMessage(I18n.t("paper.confirm.hint"));
     }
 
     private void handleConfirmRestart(CommandSender sender) {
@@ -387,13 +409,11 @@ public class MjtPaperPlugin extends JavaPlugin {
         }
 
         if (ts == null || (System.currentTimeMillis() - ts) > RESTART_CONFIRM_TTL_MS) {
-            sender.sendMessage(
-                    "[MJT] Không có yêu cầu khởi động lại nào đang chờ xác nhận (hoặc đã hết hạn 60s). Hãy gõ '/mjt restart' trước.");
+            sender.sendMessage(I18n.t("paper.confirm.none"));
             return;
         }
 
-        sender.sendMessage("[MJT] Đã xác nhận Có! Đang khởi động lại PRoot và chạy lại '"
-                + StartupScriptManager.STARTUP_FILE + "'...");
+        sender.sendMessage(I18n.t("paper.confirm.accepted", StartupScriptManager.STARTUP_FILE));
         restartContainerAsync(sender);
     }
 
@@ -402,16 +422,15 @@ public class MjtPaperPlugin extends JavaPlugin {
         boolean removedSender = pendingRestartRequests.remove(key) != null;
         boolean removedGlobal = pendingRestartRequests.remove("*") != null;
         if (removedSender || removedGlobal) {
-            sender.sendMessage("[MJT] Đã hủy yêu cầu khởi động lại PRoot.");
+            sender.sendMessage(I18n.t("paper.cancel.done"));
         } else {
-            sender.sendMessage("[MJT] Không có yêu cầu khởi động lại nào đang chờ hủy.");
+            sender.sendMessage(I18n.t("paper.cancel.none"));
         }
     }
 
     private void restartContainerAsync(CommandSender sender) {
         if (!isLinuxHost()) {
-            sender.sendMessage("[MJT] PRoot Linux chỉ chạy được trên host Linux (hiện tại: "
-                    + System.getProperty("os.name") + ").");
+            sender.sendMessage(I18n.t("paper.non_linux_cmd", System.getProperty("os.name")));
             return;
         }
 
@@ -446,6 +465,8 @@ public class MjtPaperPlugin extends JavaPlugin {
     }
 
     private void reloadPluginRuntime(CommandSender sender) {
+        applyConfiguredLanguage();
+        I18n.ensureLangFiles();
         ConfigManager.loadConfig();
         StartupScriptManager.normalizeAndRead();
         if (serviceManager != null) {
@@ -454,10 +475,21 @@ public class MjtPaperPlugin extends JavaPlugin {
             startBuiltInServices();
         }
         startVirtualNetwork();
-        sender.sendMessage("[MJT] Đã nạp lại mjt.conf, " + StartupScriptManager.STARTUP_FILE
-                + ", " + ServiceConfigManager.SERVICE_CONFIG_FILE
-                + " và " + NetworkConfig.CONFIG_FILE + " (Mux port="
-                + (networkManager != null ? networkManager.getActiveMultiplexerPort() : -1) + ").");
+        sender.sendMessage(I18n.t("paper.reloaded",
+                StartupScriptManager.STARTUP_FILE,
+                ServiceConfigManager.SERVICE_CONFIG_FILE,
+                NetworkConfig.CONFIG_FILE,
+                (networkManager != null ? networkManager.getActiveMultiplexerPort() : -1)));
+    }
+
+    private void applyConfiguredLanguage() {
+        ConfigManager.preloadSilent();
+        String configured = I18n.normalizeLocale(ConfigManager.get("language", "ask"));
+        if (configured == null) {
+            String sysLang = Locale.getDefault().getLanguage();
+            configured = "vi".equalsIgnoreCase(sysLang) ? I18n.LANG_VI : I18n.LANG_EN;
+        }
+        I18n.setLocale(configured);
     }
 
     private void sendStatus(CommandSender sender) {
@@ -468,32 +500,33 @@ public class MjtPaperPlugin extends JavaPlugin {
         boolean prootAlive = orchestrator != null && orchestrator.isAlive();
         int startupLines = StartupScriptManager.countExecutableLines();
 
-        sender.sendMessage("=== MJTBox Plugin (" + releaseLabel + ") ===");
-        sender.sendMessage(String.format("  Môi trường   : %s", HardwareProber.probeHost().describeSummary()));
-        sender.sendMessage(String.format("  Thư mục gốc  : %s", MjtPaths.getBaseDir().getPath()));
-        sender.sendMessage(String.format("  Startup File : %s (%d dòng lệnh)",
+        sender.sendMessage(I18n.t("paper.status.title", releaseLabel));
+        sender.sendMessage(I18n.t("paper.status.env", HardwareProber.probeHost().describeSummary()));
+        sender.sendMessage(I18n.t("paper.status.dir", MjtPaths.getBaseDir().getPath()));
+        sender.sendMessage(I18n.t("paper.status.startup",
                 StartupScriptManager.getStartupFile().getPath(), startupLines));
-        sender.sendMessage(String.format("  Mạng ảo MJT  : %s%s",
-                netStarted ? "Đang chạy" : "Tắt",
+        sender.sendMessage(I18n.t("paper.status.net",
+                I18n.t(netStarted ? "paper.status.running" : "paper.status.off"),
                 muxPort > 0 ? " (SmartMux " + muxPort + (udpActive ? " TCP+UDP" : " TCP") + ")" : ""));
         if (serviceManager != null) {
-            sender.sendMessage(String.format("  Dịch vụ      : %s", String.join(" | ", serviceManager.getStatusSummaries())));
+            sender.sendMessage(I18n.t("paper.status.svc", String.join(" | ", serviceManager.getStatusSummaries())));
         }
-        sender.sendMessage(String.format("  PRoot Linux  : %s", prootAlive ? "Đang chạy (" + activeRootfs + ")" : "Không hoạt động"));
+        sender.sendMessage(I18n.t("paper.status.proot",
+                prootAlive ? I18n.t("paper.status.proot_up", activeRootfs) : I18n.t("paper.status.inactive")));
     }
 
     private void sendRecentLogs(CommandSender sender, int limit) {
         if (orchestrator == null) {
-            sender.sendMessage("[MJT] Chưa có log PRoot.");
+            sender.sendMessage(I18n.t("paper.logs.empty"));
             return;
         }
         List<String> logs = orchestrator.getRecentLogs();
         if (logs.isEmpty()) {
-            sender.sendMessage("[MJT] Chưa có dòng output nào từ PRoot.");
+            sender.sendMessage(I18n.t("paper.logs.no_output"));
             return;
         }
         int start = Math.max(0, logs.size() - limit);
-        sender.sendMessage("=== PRoot Logs (" + (logs.size() - start) + " dòng gần nhất) ===");
+        sender.sendMessage(I18n.t("paper.logs.header", (logs.size() - start)));
         for (int i = start; i < logs.size(); i++) {
             sender.sendMessage(logs.get(i));
         }
@@ -510,8 +543,9 @@ public class MjtPaperPlugin extends JavaPlugin {
     }
 
     private void logFoliaUnsupported() {
+        applyConfiguredLanguage();
         Logger logger = getLogger();
-        String msg = "MJTBox không hỗ trợ Folia. Chỉ hỗ trợ Bukkit / CraftBukkit / SpigotMC / Paper / Purpur.";
+        String msg = I18n.t("paper.folia_unsupported");
         if (logger != null) {
             logger.severe(msg);
         } else {

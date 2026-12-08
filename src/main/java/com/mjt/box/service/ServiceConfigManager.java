@@ -2,6 +2,7 @@ package com.mjt.box.service;
 
 import com.mjt.box.config.MjtPaths;
 import com.mjt.box.engine.ProotOrchestrator;
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.ui.OutputLogger;
 
 import java.io.File;
@@ -122,8 +123,8 @@ public class ServiceConfigManager {
         if (custom.isDirectory()) {
             return custom.toPath().toAbsolutePath().normalize();
         }
-        OutputLogger.warning("Thư mục root-dir='" + raw + "' không hợp lệ cho "
-                + cfg.getType().getId().toUpperCase(Locale.ROOT) + "; chuyển về workspace mặc định.");
+        OutputLogger.warning(I18n.t("svc_cfg.invalid_root",
+                raw, cfg.getType().getId().toUpperCase(Locale.ROOT)));
         return MjtPaths.getBaseDir().toPath().toAbsolutePath().normalize();
     }
 
@@ -156,7 +157,7 @@ public class ServiceConfigManager {
                     Files.newInputStream(file.toPath()), StandardCharsets.UTF_8)) {
                 props.load(reader);
             } catch (IOException e) {
-                OutputLogger.error("Lỗi đọc cấu hình " + file.getPath() + ": " + e.getMessage());
+                OutputLogger.error(I18n.t("svc_cfg.read_err", file.getPath(), e.getMessage()));
             }
         }
         return props;
@@ -302,11 +303,11 @@ public class ServiceConfigManager {
             if (!backup.exists()) {
                 legacyFile.renameTo(backup);
             }
-            OutputLogger.success("Đã chuyển và thống nhất cấu hình từ " + legacyFile.getPath()
-                    + " sang " + targetServiceFile.getPath() + " (username=" + unifiedUser + ").");
+            OutputLogger.success(I18n.t("svc_cfg.migrated_server",
+                    legacyFile.getPath(), targetServiceFile.getPath(), unifiedUser));
             return true;
         } catch (IOException e) {
-            OutputLogger.warning("Không thể di chuyển " + legacyFile.getPath() + ": " + e.getMessage());
+            OutputLogger.warning(I18n.t("svc_cfg.migrate_warn", legacyFile.getPath(), e.getMessage()));
             return false;
         }
     }
@@ -405,10 +406,10 @@ public class ServiceConfigManager {
             if (!backupDir.exists()) {
                 legacyDir.renameTo(backupDir);
             }
-            OutputLogger.success("Đã gộp cấu hình cũ config/service/ sang " + targetServiceFile.getPath());
+            OutputLogger.success(I18n.t("svc_cfg.merged_dir", targetServiceFile.getPath()));
             return true;
         } catch (IOException e) {
-            OutputLogger.warning("Không thể di chuyển cấu hình cũ sang " + targetServiceFile.getPath() + ": " + e.getMessage());
+            OutputLogger.warning(I18n.t("svc_cfg.merge_warn", targetServiceFile.getPath(), e.getMessage()));
             return false;
         }
     }
@@ -437,10 +438,9 @@ public class ServiceConfigManager {
                 file.getParentFile().mkdirs();
             }
             Files.writeString(file.toPath(), content, StandardCharsets.UTF_8);
-            OutputLogger.success("Đã tạo tệp cấu hình dịch vụ: " + file.getPath()
-                    + " (username=mjt dùng chung cho SSH/SFTP/FTP — xem mật khẩu trong tệp)");
+            OutputLogger.success(I18n.t("svc_cfg.created", file.getPath()));
         } catch (IOException e) {
-            OutputLogger.error("Không thể ghi tệp " + file.getPath() + ": " + e.getMessage());
+            OutputLogger.error(I18n.t("svc_cfg.write_err", file.getPath(), e.getMessage()));
         }
     }
 
@@ -456,64 +456,43 @@ public class ServiceConfigManager {
             boolean ftpReadOnly, String ftpPassivePorts, String ftpPassiveExternalIp,
             boolean ftpAllowAnon, String ftpRouteOverride, String ftpIpOverride) {
 
-        return "# ==========================================\n"
-                + "# MJT BOX - SERVICE CONFIGURATION\n"
-                + "# ==========================================\n\n"
-                + "# 3 dòng bật/tắt dịch vụ chính (true/false)\n"
+        return I18n.t("svc_cfg.comments.header")
                 + "ssh-enable=" + sshEnable + "\n"
                 + "sftp-enable=" + sftpEnable + "\n"
                 + "ftp-enable=" + ftpEnable + "\n\n"
-                + "# ==========================================\n"
-                + "# TÀI KHOẢN THỐNG NHẤT (SSH / SFTP / FTP)\n"
-                + "# ==========================================\n"
-                + "# Khai báo 1 lần duy nhất username và password dùng chung cho cả SSH, SFTP và FTP\n"
+                + I18n.t("svc_cfg.comments.auth")
                 + "username=" + unifiedUsername + "\n"
                 + "password=" + unifiedPassword + "\n\n"
-                + "# ==========================================\n"
-                + "# CẤU HÌNH MẠNG & SMARTPLEX CHUNG\n"
-                + "# ==========================================\n"
-                + "# Bật để Smart Multiplexer (SmartPlex) điều phối SSH/SFTP/FTP qua cổng chung của MJT Box.\n"
-                + "# - true : Tự nhận diện giao thức và định tuyến từ cổng chung (khuyến nghị).\n"
-                + "# - false: Mở trực tiếp theo ip/port bên dưới, không qua Smart Multiplexer.\n"
+                + I18n.t("svc_cfg.comments.net")
                 + "smart-multiplexer-route=" + smartPlexRoute + "\n\n"
-                + "# Địa chỉ bind nội bộ mặc định (luôn là 127.0.0.1; chỉ đổi nếu muốn mở trực tiếp ra ngoài)\n"
+                + I18n.t("svc_cfg.comments.ip")
                 + "ip=" + ip + "\n\n"
-                + "# Tên máy chủ hiển thị trên dấu nhắc SSH (để trống hoặc auto = mặc định 'mjt-box')\n"
+                + I18n.t("svc_cfg.comments.hostname")
                 + "hostname=" + hostname + "\n\n"
-                + "# Số phiên đăng nhập đồng thời tối đa (0 = không giới hạn nhiều session)\n"
+                + I18n.t("svc_cfg.comments.max_sessions")
                 + "max-sessions=" + maxSessions + "\n\n"
-                + "# ------------------------------------------\n"
-                + "# 1. TÙY CHỌN SSH\n"
-                + "# ------------------------------------------\n"
-                + "# Cổng SSH (auto = ưu tiên 22, tự chuyển 2222 nếu thiếu quyền <1024 hoặc cổng bận; hoặc nhập số cổng)\n"
+                + I18n.t("svc_cfg.comments.ssh_hdr")
                 + "ssh-port=" + sshPort + "\n"
-                + "# Chế độ Shell (auto = Linux PRoot nếu đã cài, proot = bắt buộc PRoot, host = shell máy chủ)\n"
+                + I18n.t("svc_cfg.comments.shell_mode")
                 + "ssh-shell-mode=" + sshShellMode + "\n"
-                + "# Ghi đè riêng cho SSH nếu cần (để trống = dùng cấu hình chung ở trên)\n"
+                + I18n.t("svc_cfg.comments.ssh_override")
                 + "ssh-smart-multiplexer-route=" + sshRouteOverride + "\n"
                 + "ssh-ip=" + sshIpOverride + "\n"
                 + "ssh-hostname=" + sshHostnameOverride + "\n"
                 + "ssh-authorized-keys-file=" + sshAuthKeys + "\n\n"
-                + "# ------------------------------------------\n"
-                + "# 2. TÙY CHỌN SFTP (Khuyên dùng với FileZilla: sftp://)\n"
-                + "# ------------------------------------------\n"
-                + "# Cổng SFTP (auto = dùng chung cổng SSH nếu cùng ip & SmartPlex, chỉ cần mở 1 cổng duy nhất)\n"
+                + I18n.t("svc_cfg.comments.sftp_hdr")
                 + "sftp-port=" + sftpPort + "\n"
-                + "# Thư mục gốc SFTP (auto = workspace MJT Box, rootfs = thư mục PRoot Linux, hoặc đường dẫn cụ thể)\n"
+                + I18n.t("svc_cfg.comments.sftp_root")
                 + "sftp-root-dir=" + sftpRootDir + "\n"
                 + "sftp-read-only=" + sftpReadOnly + "\n"
                 + "sftp-smart-multiplexer-route=" + sftpRouteOverride + "\n"
                 + "sftp-ip=" + sftpIpOverride + "\n"
                 + "sftp-authorized-keys-file=" + sftpAuthKeys + "\n\n"
-                + "# ------------------------------------------\n"
-                + "# 3. TÙY CHỌN FTP\n"
-                + "# ------------------------------------------\n"
-                + "# Cổng FTP (auto = ưu tiên 21, tự chuyển 2121 nếu thiếu quyền <1024 hoặc cổng bận)\n"
+                + I18n.t("svc_cfg.comments.ftp_hdr")
                 + "ftp-port=" + ftpPort + "\n"
                 + "ftp-root-dir=" + ftpRootDir + "\n"
                 + "ftp-read-only=" + ftpReadOnly + "\n"
-                + "# Lưu ý Passive Mode: FTP cần mở dải cổng dữ liệu bên dưới trên firewall/VPS.\n"
-                + "# Nếu server chỉ mở 1 cổng duy nhất (Pterodactyl/Container), hãy kết nối FileZilla bằng giao thức SFTP!\n"
+                + I18n.t("svc_cfg.comments.ftp_passive")
                 + "ftp-passive-ports=" + ftpPassivePorts + "\n"
                 + "ftp-passive-external-address=" + ftpPassiveExternalIp + "\n"
                 + "ftp-allow-anonymous=" + ftpAllowAnon + "\n"
@@ -594,11 +573,9 @@ public class ServiceConfigManager {
             if (port >= 1 && port <= 65535) {
                 return port;
             }
-            OutputLogger.warning("Giá trị port='" + portRaw + "' trong " + fileName
-                    + " ngoài khoảng 1..65535; chuyển về chế độ 'auto'.");
+            OutputLogger.warning(I18n.t("svc_cfg.port_out_of_range", portRaw, fileName));
         } catch (NumberFormatException e) {
-            OutputLogger.warning("Giá trị port='" + portRaw + "' trong " + fileName
-                    + " không hợp lệ; chuyển về chế độ 'auto'.");
+            OutputLogger.warning(I18n.t("svc_cfg.invalid_port", portRaw, fileName));
         }
         return -1;
     }

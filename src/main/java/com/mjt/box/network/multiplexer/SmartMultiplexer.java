@@ -1,5 +1,6 @@
 package com.mjt.box.network.multiplexer;
 
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.network.ServiceEndpoint;
 import com.mjt.box.ui.OutputLogger;
 
@@ -244,7 +245,7 @@ public class SmartMultiplexer {
             tryStartUdpMux();
         }
 
-        OutputLogger.success("Smart Multiplexer Hot-Reload: Đã cập nhật cấu hình dịch vụ!");
+        OutputLogger.success(I18n.t("mux.hotreload"));
         printServiceGroups();
     }
 
@@ -285,9 +286,7 @@ public class SmartMultiplexer {
                     this.actualBoundAddress = addr;
 
                     if (port != listenPort || !addr.equals(bindAddress)) {
-                        OutputLogger.warning(String.format(
-                                "Smart Bind: Không thể mở %s:%d → Tự động chuyển sang %s:%d",
-                                bindAddress, listenPort, addr, port));
+                        OutputLogger.warning(I18n.t("mux.smartbind", bindAddress, listenPort, addr, port));
                     }
                     break;
                 } catch (IOException e) {
@@ -298,15 +297,14 @@ public class SmartMultiplexer {
         }
 
         if (serverSocket == null || !serverSocket.isBound()) {
-            throw new IOException("Không thể bind bất kỳ cổng TCP nào! Đã thử: " + portsToTry
-                    + ". Lỗi cuối: " + (lastError != null ? lastError.getMessage() : "unknown"));
+            throw new IOException(I18n.t("mux.bind_fail", portsToTry,
+                    (lastError != null ? lastError.getMessage() : "unknown")));
         }
 
         this.running = true;
         threadPool.submit(this::acceptTcpLoop);
 
-        OutputLogger.success(String.format("Smart Multiplexer đang mở TCP trên %s:%d",
-                actualBoundAddress, actualBoundPort));
+        OutputLogger.success(I18n.t("mux.tcp_open", actualBoundAddress, actualBoundPort));
 
         if (!udpWebServices.isEmpty() || !udpOtherServices.isEmpty()) {
             tryStartUdpMux();
@@ -322,28 +320,27 @@ public class SmartMultiplexer {
             this.udpActive = true;
             threadPool.submit(this::receiveUdpLoop);
             threadPool.submit(this::udpCleanupLoop);
-            OutputLogger.success(String.format("Smart Multiplexer đang mở UDP trên %s:%d",
-                    actualBoundAddress, actualBoundPort));
+            OutputLogger.success(I18n.t("mux.udp_open", actualBoundAddress, actualBoundPort));
         } catch (IOException e) {
-            OutputLogger.warning("Không thể mở UDP cùng cổng " + actualBoundPort + ": " + e.getMessage());
+            OutputLogger.warning(I18n.t("mux.udp_fail", actualBoundPort, e.getMessage()));
         }
     }
 
     private void printServiceGroups() {
-        printLayerSection("Tầng 1 • Shell & File (" + sshCheckTimeoutMs + "ms)", shellServices, false);
-        printLayerSection("Tầng 2 • Web Routing (" + webCheckTimeoutMs + "ms)", tcpWebServices, true);
-        printLayerSection("Tầng 3 • TCP Khác (Round-Robin + Mini AI)", tcpOtherServices, false);
+        printLayerSection(I18n.t("mux.layer1", sshCheckTimeoutMs), shellServices, false);
+        printLayerSection(I18n.t("mux.layer2", webCheckTimeoutMs), tcpWebServices, true);
+        printLayerSection(I18n.t("mux.layer3"), tcpOtherServices, false);
         if (!udpWebServices.isEmpty() || !udpOtherServices.isEmpty()) {
             List<ServiceEndpoint> allUdp = new ArrayList<>();
             allUdp.addAll(udpWebServices);
             allUdp.addAll(udpOtherServices);
-            printLayerSection("Luồng UDP • MCPE / Web QUIC", allUdp, false);
+            printLayerSection(I18n.t("mux.layer_udp"), allUdp, false);
         }
     }
 
     private static void printLayerSection(String title, List<ServiceEndpoint> list, boolean isWebLayer) {
         if (list == null || list.isEmpty()) {
-            OutputLogger.plain("  • " + title + " : (trống)");
+            OutputLogger.plain("  • " + title + " : " + I18n.t("mux.empty"));
             return;
         }
         OutputLogger.plain("  • " + title);
@@ -352,7 +349,7 @@ public class SmartMultiplexer {
             String branch = (i == list.size() - 1) ? "└─ " : "├─ ";
             String target = !ep.isEnabled()
                     ? "OFF (disabled)"
-                    : (ep.getPort() > 0 ? ep.getIp() + ":" + ep.getPort() : "auto (chưa gán cổng)");
+                    : (ep.getPort() > 0 ? ep.getIp() + ":" + ep.getPort() : I18n.t("mux.auto_unset"));
             StringBuilder meta = new StringBuilder();
             if (isWebLayer) {
                 meta.append("path=").append(ep.getPath());
@@ -382,7 +379,7 @@ public class SmartMultiplexer {
         udpSessions.clear();
 
         if (threadPool != null) threadPool.shutdownNow();
-        OutputLogger.info("Smart Multiplexer đã dừng.");
+        OutputLogger.info(I18n.t("mux.stopped"));
     }
 
     private int detectPortFromEnvironment() {
@@ -409,9 +406,7 @@ public class SmartMultiplexer {
         if (ep.getPort() <= 0) return true;
         if (isSelfLoopEndpoint(ep)) {
             if (warnedSelfLoops.add(ep.getName() + "@" + ep.getPort())) {
-                OutputLogger.warning(String.format(
-                        "Bỏ qua dịch vụ [%s] vì cổng đích %s:%d trùng với cổng Multiplexer (tránh vòng lặp vô hạn)!",
-                        ep.getName(), ep.getIp(), ep.getPort()));
+                OutputLogger.warning(I18n.t("mux.self_loop", ep.getName(), ep.getIp(), ep.getPort()));
             }
             return true;
         }
@@ -428,10 +423,10 @@ public class SmartMultiplexer {
                 Socket clientSocket = serverSocket.accept();
                 threadPool.submit(() -> handleTcpClient(clientSocket));
             } catch (SocketException e) {
-                if (running) OutputLogger.error("Smart Multiplexer Lỗi Socket TCP: " + e.getMessage());
+                if (running) OutputLogger.error(I18n.t("mux.tcp_socket_err", e.getMessage()));
                 break;
             } catch (IOException e) {
-                if (running) OutputLogger.error("Smart Multiplexer Lỗi I/O TCP: " + e.getMessage());
+                if (running) OutputLogger.error(I18n.t("mux.tcp_io_err", e.getMessage()));
             }
         }
     }
@@ -469,18 +464,14 @@ public class SmartMultiplexer {
             }
 
             if (verified == null && webFallback.redirectLocation != null) {
-                OutputLogger.info(String.format(
-                        "Mux [%s] ✓ %s → 302 Redirect → %s",
-                        sessionTag, clientInfo, webFallback.redirectLocation));
+                OutputLogger.info(I18n.t("mux.redirect", sessionTag, clientInfo, webFallback.redirectLocation));
                 sendRedirectResponse(clientSocket, webFallback.redirectLocation);
                 closeQuietly(clientSocket);
                 return;
             }
 
             if (verified == null && webFallback.returnNotFound404) {
-                OutputLogger.info(String.format(
-                        "Mux [%s] 404 %s → Không tìm thấy (%s)",
-                        sessionTag, clientInfo,
+                OutputLogger.info(I18n.t("mux.not_found", sessionTag, clientInfo,
                         webFallback.notFoundPath != null ? webFallback.notFoundPath : "/404"));
                 sendNotFoundResponse(clientSocket, webFallback.notFoundPath);
                 closeQuietly(clientSocket);
@@ -504,9 +495,7 @@ public class SmartMultiplexer {
 
             if (verified == null && webFallback.namedUnavailableEndpoint != null) {
                 ServiceEndpoint missingEp = webFallback.namedUnavailableEndpoint;
-                OutputLogger.warning(String.format(
-                        "Mux [%s] ✗ %s → Dịch vụ web [%s] (%s:%d) hiện không phản hồi.",
-                        sessionTag, clientInfo,
+                OutputLogger.warning(I18n.t("mux.web_down", sessionTag, clientInfo,
                         missingEp.getName(), missingEp.getIp(), missingEp.getPort()));
                 sendBadGatewayResponse(clientSocket, missingEp);
                 closeQuietly(clientSocket);
@@ -514,16 +503,13 @@ public class SmartMultiplexer {
             }
 
             if (verified == null) {
-                OutputLogger.warning(String.format(
-                        "Mux [%s] ✗ %s [%s] → Đã kiểm tra cả 3 tầng (Service → Web → Other) nhưng không dịch vụ nào xác nhận thành công.",
+                OutputLogger.warning(I18n.t("mux.no_stage",
                         sessionTag, clientInfo, clientHint.getDescription()));
                 closeQuietly(clientSocket);
                 return;
             }
 
-            OutputLogger.info(String.format(
-                    "Mux [%s] ✓ %s → %s:%d [%s] (%s)",
-                    sessionTag, clientInfo,
+            OutputLogger.info(I18n.t("mux.routed", sessionTag, clientInfo,
                     verified.endpoint.getIp(), verified.endpoint.getPort(),
                     verified.endpoint.getName(), verified.stageLabel));
 
@@ -703,7 +689,7 @@ public class SmartMultiplexer {
                     String banner = new String(reply.data, 0, Math.min(reply.data.length, 24),
                             StandardCharsets.US_ASCII).trim();
                     return new VerifiedRoute(ep, backend, reply.data,
-                            "Tầng 1: Xác nhận (" + banner + ")", null);
+                            I18n.t("mux.stage1.confirmed", banner), null);
                 }
                 closeQuietly(backend);
             } catch (IOException e) {
@@ -809,7 +795,7 @@ public class SmartMultiplexer {
                         if (clientHint == ProtocolType.HTTPS_TLS) {
                             if (ProtocolSniffer.isTlsResponse(reply.data, reply.data.length)) {
                                 return new VerifiedRoute(ep, backend, reply.data,
-                                        "Tầng 2: HTTPS/TLS xác nhận", null);
+                                        I18n.t("mux.stage2.tls"), null);
                             }
                             closeQuietly(backend);
                             continue;
@@ -831,7 +817,7 @@ public class SmartMultiplexer {
                                     ? " service=" + ep.getName() + " target=" + (targetUri != null ? targetUri : "/")
                                     : " path=" + ep.getPath();
                             return new VerifiedRoute(ep, backend, processedReply,
-                                    "Tầng 2: HTTP" + codeTag + routeTag, null);
+                                    I18n.t("mux.stage2.http", codeTag, routeTag), null);
                         }
 
                         if (ProtocolSniffer.isHttpSoftNotFound(rawReply, rawReply.length)
@@ -1232,9 +1218,9 @@ public class SmartMultiplexer {
             String displayPath = (requestedPath != null && !requestedPath.isEmpty()) ? requestedPath : "/404";
             String escapedPath = displayPath.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
             String body = "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
-                    + "<title>404 Not Found</title></head><body>"
-                    + "<h1>404 - Không tìm thấy trang</h1>"
-                    + "<p>Đường dẫn hoặc dịch vụ <code>" + escapedPath + "</code> không tồn tại hoặc đang bị tắt (enabled=false).</p>"
+                    + "<title>" + I18n.t("mux.http.404_title") + "</title></head><body>"
+                    + "<h1>" + I18n.t("mux.http.404_heading") + "</h1>"
+                    + "<p>" + I18n.t("mux.http.404_body", escapedPath) + "</p>"
                     + "</body></html>\n";
             byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
             String headers = "HTTP/1.1 404 Not Found\r\n"
@@ -1251,8 +1237,7 @@ public class SmartMultiplexer {
 
     private static void sendBadGatewayResponse(Socket clientSocket, ServiceEndpoint ep) {
         try {
-            String body = "502 Bad Gateway: Dịch vụ Web [" + ep.getName() + "] tại "
-                    + ep.getIp() + ":" + ep.getPort() + " hiện không phản hồi.\n";
+            String body = I18n.t("mux.http.502_body", ep.getName(), ep.getIp(), ep.getPort());
             byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
             String headers = "HTTP/1.1 502 Bad Gateway\r\n"
                     + "Content-Type: text/plain; charset=utf-8\r\n"
@@ -1309,8 +1294,8 @@ public class SmartMultiplexer {
                 out.write(reqBytes);
                 out.flush();
                 String label = isSlow
-                        ? "Tầng 2: HTTP (giữ kết nối xử lý chậm)"
-                        : "Tầng 2: HTTP (404 từ dịch vụ " + ep.getName() + ")";
+                        ? I18n.t("mux.stage2.slow")
+                        : I18n.t("mux.stage2.soft404", ep.getName());
                 return new VerifiedRoute(ep, backend, new byte[0], label, null);
             } catch (IOException e) {
                 closeQuietly(backend);
@@ -1375,17 +1360,17 @@ public class SmartMultiplexer {
                     }
 
                     miniAi.recordVerificationSuccess(aiClass.label, ep.getPort());
-                    String info = String.format(Locale.ROOT,
-                            "Tầng 3: Other [%s|%s %.0f%%] xác nhận phản hồi",
-                            aiClass.label, aiClass.source, aiClass.confidence * 100);
+                    String info = I18n.t("mux.stage3.confirmed",
+                            aiClass.label, aiClass.source,
+                            String.format(Locale.ROOT, "%.0f", aiClass.confidence * 100));
                     return new VerifiedRoute(ep, backend, reply.data, info, aiClass.label);
                 }
 
                 if (!reply.eof && reply.timedOut) {
                     if (!aiClass.expectsImmediateReply && miniAi.allowsSilentFallback(aiClass)) {
-                        String info = String.format(Locale.ROOT,
-                                "Tầng 3: Other [%s|%s %.0f%%] giữ luồng",
-                                aiClass.label, aiClass.source, aiClass.confidence * 100);
+                        String info = I18n.t("mux.stage3.keepalive",
+                                aiClass.label, aiClass.source,
+                                String.format(Locale.ROOT, "%.0f", aiClass.confidence * 100));
                         return new VerifiedRoute(ep, backend, new byte[0], info, aiClass.label);
                     } else if (miniAi.allowsSilentFallback(aiClass)) {
                         trace.append(ep.getName()).append("(").append(ep.getPort()).append(")=Silent, ");
@@ -1408,7 +1393,7 @@ public class SmartMultiplexer {
         }
 
         if (silentAliveFallback == null && trace.length() > 0) {
-            OutputLogger.info(String.format("Mux [%s] Trace Other [%s]: %s",
+            OutputLogger.info(I18n.t("mux.trace_other",
                     sessionTag, aiClass.label, trace.substring(0, trace.length() - 2)));
         }
 
@@ -1421,9 +1406,7 @@ public class SmartMultiplexer {
                         out.write(initialData);
                         out.flush();
                     }
-                    String info = String.format(Locale.ROOT,
-                            "Tầng 3: Other [%s|%s] fallback cổng đang mở",
-                            aiClass.label, aiClass.source);
+                    String info = I18n.t("mux.stage3.fallback", aiClass.label, aiClass.source);
                     return new VerifiedRoute(silentAliveFallback, backend, new byte[0],
                             info, aiClass.label);
                 } catch (IOException e) {
@@ -1467,12 +1450,11 @@ public class SmartMultiplexer {
                         udpSessions.put(clientKey, session);
                         final UdpRelaySession finalSession = session;
                         threadPool.submit(() -> relayUdpResponseLoop(finalSession));
-                        OutputLogger.info(String.format(
-                                "Mux [UDP] ✓ /%s [%s] → %s:%d [%s]",
+                        OutputLogger.info(I18n.t("mux.udp_routed",
                                 clientKey, packetKind,
                                 target.getIp(), target.getPort(), target.getName()));
                     } catch (IOException e) {
-                        OutputLogger.error("Mux [UDP] Lỗi mở phiên relay: " + e.getMessage());
+                        OutputLogger.error(I18n.t("mux.udp_relay_err", e.getMessage()));
                         continue;
                     }
                 }
@@ -1484,10 +1466,10 @@ public class SmartMultiplexer {
                 session.relaySocket.send(fwd);
 
             } catch (SocketException e) {
-                if (running) OutputLogger.error("Mux [UDP] Lỗi Socket: " + e.getMessage());
+                if (running) OutputLogger.error(I18n.t("mux.udp_socket_err", e.getMessage()));
                 break;
             } catch (IOException e) {
-                if (running) OutputLogger.error("Mux [UDP] Lỗi I/O: " + e.getMessage());
+                if (running) OutputLogger.error(I18n.t("mux.udp_io_err", e.getMessage()));
             }
         }
     }

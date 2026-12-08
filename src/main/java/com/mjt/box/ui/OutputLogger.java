@@ -1,5 +1,7 @@
 package com.mjt.box.ui;
 
+import com.mjt.box.i18n.I18n;
+
 import java.util.function.BiConsumer;
 
 public class OutputLogger {
@@ -105,7 +107,8 @@ public class OutputLogger {
                     lastProgressBucket = bucket;
                     double currentMb = currentBytes / (1024.0 * 1024.0);
                     double totalMb = totalBytes / (1024.0 * 1024.0);
-                    sink.accept("INFO", String.format("%s: %d%% (%.2f/%.2f MB)", taskName, percent, currentMb, totalMb));
+                    sink.accept("INFO", I18n.t("ui.progress.done_mb", taskName, percent,
+                            String.format("%.2f", currentMb), String.format("%.2f", totalMb)));
                 }
             }
             return;
@@ -121,7 +124,8 @@ public class OutputLogger {
                     lastProgressBucket = bucket;
                     double currentMb = currentBytes / (1024.0 * 1024.0);
                     double totalMb = totalBytes / (1024.0 * 1024.0);
-                    info(String.format("%s: %d%% (%.2f/%.2f MB)", taskName, percent, currentMb, totalMb));
+                    info(I18n.t("ui.progress.done_mb", taskName, percent,
+                            String.format("%.2f", currentMb), String.format("%.2f", totalMb)));
                 }
             }
             return;
@@ -129,8 +133,8 @@ public class OutputLogger {
         if (totalBytes <= 0) {
             // Trường hợp máy chủ ẩn dung lượng file (Chunked Transfer Encoding)
             double megabytes = currentBytes / (1024.0 * 1024.0);
-            System.out.print("\r" + ANSI_YELLOW + "[~] " + taskName + ": " 
-                    + String.format("%.2f MB", megabytes) + " đã tải..." + ANSI_RESET);
+            System.out.print("\r" + ANSI_YELLOW + "[~] "
+                    + I18n.t("ui.progress.chunked", taskName, String.format("%.2f", megabytes)) + ANSI_RESET);
             return;
         }
 

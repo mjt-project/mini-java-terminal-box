@@ -1,5 +1,6 @@
 package com.mjt.box.network.multiplexer;
 
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.network.ServiceEndpoint;
 import com.mjt.box.ui.OutputLogger;
 
@@ -116,7 +117,7 @@ public class MiniAiEngine {
      */
     public AiClassification classify(byte[] data) {
         if (!enabled || data == null || data.length == 0) {
-            return new AiClassification("EMPTY_STREAM", 0.50, false, "OFFLINE_AI", "Không có dữ liệu mồi");
+            return new AiClassification("EMPTY_STREAM", 0.50, false, "OFFLINE_AI", I18n.t("ai.empty_stream"));
         }
 
         // Kiểm tra cache chữ ký trước
@@ -510,7 +511,7 @@ public class MiniAiEngine {
                 }
             }
         } catch (Exception e) {
-            OutputLogger.warning("Online AI fallback không khả dụng (" + e.getMessage() + "), dùng Offline AI.");
+            OutputLogger.warning(I18n.t("ai.online_fallback", e.getMessage()));
         } finally {
             if (conn != null) conn.disconnect();
         }

@@ -2,6 +2,7 @@ package com.mjt.box.boot;
 
 import com.mjt.box.config.ConfigManager;
 import com.mjt.box.config.MjtPaths;
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.ui.OutputLogger;
 
 import java.io.BufferedReader;
@@ -192,40 +193,38 @@ public class HardwareProber {
         HostProfile p = probeHost();
 
         if (p.getEnvironment() == HostEnvironment.WINDOWS) {
-            OutputLogger.warning("Môi trường: Windows (" + p.getCpuArch() + "). PRoot chỉ chạy trên nhân Linux.");
-            OutputLogger.warning("Khuyến nghị: Chạy ứng dụng qua WSL2 hoặc Linux Container.");
+            OutputLogger.warning(I18n.t("boot.win.warn1", p.getCpuArch()));
+            OutputLogger.warning(I18n.t("boot.win.warn2"));
             return;
         }
         if (p.getEnvironment() == HostEnvironment.MACOS) {
-            OutputLogger.warning("Môi trường: macOS/Darwin (" + p.getCpuArch() + "). PRoot không hỗ trợ nhân Darwin.");
+            OutputLogger.warning(I18n.t("boot.mac.warn", p.getCpuArch()));
             return;
         }
 
-        OutputLogger.info("Môi trường phát hiện: " + p.describeSummary());
+        OutputLogger.info(I18n.t("boot.detected", p.describeSummary()));
         if (p.isTermux()) {
-            OutputLogger.info("Chế độ Termux/Android: ưu tiên PRoot bản Termux, bật PROOT_TMP_DIR, --link2symlink và xóa LD_PRELOAD.");
+            OutputLogger.info(I18n.t("boot.termux.info"));
             if (p.isBaseDirNoExec()) {
-                OutputLogger.warning("Thư mục chạy hiện tại nằm trên phân vùng 'noexec' (/sdcard). PRoot sẽ tự đặt binary vào bộ nhớ trong Termux!");
+                OutputLogger.warning(I18n.t("boot.termux.noexec"));
             }
             if (p.getAndroidApiLevel() >= 31) {
-                OutputLogger.warning("Android 12+ (API " + p.getAndroidApiLevel()
-                        + "): nếu bị Android giết tiến trình nền (Signal 9), hãy tắt Phantom Process Killer trong Tùy chọn nhà phát triển / ADB.");
+                OutputLogger.warning(I18n.t("boot.android.api", p.getAndroidApiLevel()));
             }
         } else if (p.isAndroid()) {
-            OutputLogger.warning("Phát hiện nhân Android ngoài Termux: sẽ cấu hình PRoot static + PROOT_TMP_DIR + --link2symlink.");
+            OutputLogger.warning(I18n.t("boot.android.nontermux"));
         } else if (p.isContainer()) {
-            OutputLogger.info("Chế độ Container (" + (p.getContainerRuntime().isEmpty() ? "OCI" : p.getContainerRuntime())
-                    + "): dùng PRoot >= 5.3 hỗ trợ statx và tự dò seccomp tương thích.");
+            OutputLogger.info(I18n.t("boot.container.info",
+                    p.getContainerRuntime().isEmpty() ? "OCI" : p.getContainerRuntime()));
         }
 
         if (p.isNestedProot()) {
-            OutputLogger.warning("CẢNH BÁO: Tiến trình đang chạy LỒNG bên trong một PRoot khác (TracerPid=proot). PRoot lồng PRoot có thể bị nhân chặn ptrace!");
+            OutputLogger.warning(I18n.t("boot.nested.warn"));
         }
 
         String normKernel = normalizeArchitecture(p.getKernelArch());
         if (!normKernel.isEmpty() && !normKernel.equals(p.getCpuArch()) && !p.isForcedArch()) {
-            OutputLogger.warning("Phát hiện userland JVM '" + p.getCpuArch() + "' khác với nhân '" + normKernel
-                    + "'. Hệ thống chọn '" + p.getCpuArch() + "' để khớp ABI hiện tại (có thể chỉnh force-architecture trong mjt.conf).");
+            OutputLogger.warning(I18n.t("boot.abi.mismatch", p.getCpuArch(), normKernel));
         }
     }
 
@@ -376,8 +375,7 @@ public class HardwareProber {
             return normKernel;
         }
 
-        OutputLogger.warning("Không nhận diện được kiến trúc CPU (os.arch=" + jvmRaw + ", kernel=" + kernelRaw
-                + "). Dự phòng mặc định x86_64.");
+        OutputLogger.warning(I18n.t("boot.arch.fallback", jvmRaw, kernelRaw));
         return "x86_64";
     }
 

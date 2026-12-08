@@ -1,5 +1,7 @@
 package com.mjt.box.network.multiplexer;
 
+import com.mjt.box.i18n.I18n;
+
 /**
  * Các loại giao thức được hỗ trợ nhận diện tự động trên cùng một cổng.
  */
@@ -17,6 +19,9 @@ public enum ProtocolType {
     }
 
     public String getDescription() {
+        if (this == UNKNOWN) {
+            return I18n.t("proto.unknown");
+        }
         return description;
     }
 }

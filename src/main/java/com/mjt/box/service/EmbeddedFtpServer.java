@@ -1,5 +1,6 @@
 package com.mjt.box.service;
 
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.ui.OutputLogger;
 import org.apache.ftpserver.ConnectionConfigFactory;
 import org.apache.ftpserver.DataConnectionConfigurationFactory;
@@ -59,7 +60,7 @@ public class EmbeddedFtpServer {
 
     public void start() throws IOException {
         if (!config.hasValidPasswordCredentials() && !config.isAllowAnonymous()) {
-            OutputLogger.warning("Cấu hình FTP đang để trống username hoặc password; đăng nhập mật khẩu cho FTP sẽ bị chặn.");
+            OutputLogger.warning(I18n.t("ftp.empty_creds"));
         }
 
         String bindIp = config.getIp();
@@ -79,10 +80,9 @@ public class EmbeddedFtpServer {
                 this.running = true;
 
                 if (config.isPortAuto() && this.actualBoundPort != config.getType().getStandardPort()) {
-                    OutputLogger.info(String.format(
-                            "Dịch vụ [FTP]: Cổng tiêu chuẩn %d không khả dụng (%s) → tự động chuyển sang %s:%d",
+                    OutputLogger.info(I18n.t("ftp.port_fallback",
                             config.getType().getStandardPort(),
-                            lastError != null ? simplifyError(lastError) : "đang bận",
+                            lastError != null ? simplifyError(lastError) : I18n.t("ssh.port_busy"),
                             actualBoundIp, actualBoundPort));
                 }
                 return;
@@ -90,14 +90,13 @@ public class EmbeddedFtpServer {
                 lastError = e;
                 stopServerQuietly(candidateServer);
                 if (!config.isPortAuto()) {
-                    throw new IOException("Không thể mở FTP tại " + bindIp + ":" + portToBind + ": " + e.getMessage(), e);
+                    throw new IOException(I18n.t("ftp.bind_err", bindIp, portToBind, e.getMessage()), e);
                 }
             }
         }
 
-        throw new IOException("Không thể khởi động máy chủ FTP trên " + bindIp
-                + " (đã thử các cổng: " + candidates + "): "
-                + (lastError != null ? lastError.getMessage() : "unknown"), lastError);
+        throw new IOException(I18n.t("ftp.start_fail", bindIp, candidates,
+                lastError != null ? lastError.getMessage() : "unknown"), lastError);
     }
 
     public void stop() {
@@ -169,7 +168,7 @@ public class EmbeddedFtpServer {
             @Override
             public FtpletResult onLogin(FtpSession session, FtpRequest request) throws FtpException, IOException {
                 if (session.getUser() != null) {
-                    OutputLogger.info(String.format("[FTP] Tài khoản '%s' đã đăng nhập từ %s",
+                    OutputLogger.info(I18n.t("ftp.login",
                             session.getUser().getName(), session.getClientAddress()));
                 }
                 return super.onLogin(session, request);
@@ -282,12 +281,12 @@ public class EmbeddedFtpServer {
 
         @Override
         public void delete(String username) throws FtpException {
-            throw new FtpException("MJT FTP không hỗ trợ xóa tài khoản trực tuyến; hãy sửa config/service.conf.");
+            throw new FtpException(I18n.t("ftp.no_delete"));
         }
 
         @Override
         public void save(User user) throws FtpException {
-            throw new FtpException("MJT FTP không hỗ trợ ghi tài khoản trực tuyến; hãy sửa config/service.conf.");
+            throw new FtpException(I18n.t("ftp.no_save"));
         }
 
         @Override
@@ -301,7 +300,7 @@ public class EmbeddedFtpServer {
                 if (cfg.isAllowAnonymous()) {
                     return buildConfiguredUser("anonymous", false);
                 }
-                throw new AuthenticationFailedException("FTP không cho phép đăng nhập ẩn danh.");
+                throw new AuthenticationFailedException(I18n.t("ftp.no_anon"));
             }
             if (authentication instanceof UsernamePasswordAuthentication) {
                 UsernamePasswordAuthentication up = (UsernamePasswordAuthentication) authentication;
@@ -317,7 +316,7 @@ public class EmbeddedFtpServer {
                     }
                 }
             }
-            throw new AuthenticationFailedException("Sai tên đăng nhập hoặc mật khẩu FTP.");
+            throw new AuthenticationFailedException(I18n.t("ftp.bad_creds"));
         }
 
         @Override

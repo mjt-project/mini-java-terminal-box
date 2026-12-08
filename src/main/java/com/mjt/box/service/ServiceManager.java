@@ -1,6 +1,7 @@
 package com.mjt.box.service;
 
 import com.mjt.box.config.MjtPaths;
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.network.ServiceEndpoint;
 import com.mjt.box.ui.OutputLogger;
 
@@ -50,12 +51,12 @@ public class ServiceManager {
                 || (sftp != null && sftp.isEnabled())
                 || (ftp != null && ftp.isEnabled());
         if (!anyEnabled) {
-            OutputLogger.info("Dịch vụ tích hợp (SSH/SFTP/FTP): tất cả đang tắt trong config/service.conf.");
+            OutputLogger.info(I18n.t("service.all_disabled"));
             this.started = true;
             return;
         }
 
-        OutputLogger.section("DỊCH VỤ TÍCH HỢP (SSH / SFTP / FTP)", ServiceConfigManager.SERVICE_CONFIG_FILE);
+        OutputLogger.section(I18n.t("service.section.title"), ServiceConfigManager.SERVICE_CONFIG_FILE);
 
         Set<Integer> usedPorts = new HashSet<>();
         Path hostKeyPath = MjtPaths.resolve(HOST_KEY_RELATIVE_PATH).toPath();
@@ -79,14 +80,14 @@ public class ServiceManager {
                         shareSshAndSftp ? "SSH + SFTP" : "SSH");
                 if (shareSshAndSftp) {
                     logServiceStarted(sftp, server.getActualBoundIp(), server.getActualBoundPort(),
-                            "SFTP (gắn chung cổng SSH)");
+                            I18n.t("service.sftp_shared_label"));
                 }
             } catch (IOException e) {
-                OutputLogger.error("Không thể khởi động SSH" + (shareSshAndSftp ? "+SFTP" : "")
-                        + ": " + e.getMessage());
+                OutputLogger.error(I18n.t("service.ssh_start_err",
+                        shareSshAndSftp ? "+SFTP" : "", e.getMessage()));
             }
         } else {
-            OutputLogger.muted(String.format("%-26s | Đang tắt (ssh-enable=false)", "SSH"));
+            OutputLogger.muted(I18n.t("service.disabled_row", String.format("%-26s", "SSH"), "ssh"));
         }
 
         if (sftp != null && sftp.isEnabled() && !shareSshAndSftp) {
@@ -102,10 +103,10 @@ public class ServiceManager {
                 usedPorts.add(sftpOnly.getActualBoundPort());
                 logServiceStarted(sftp, sftpOnly.getActualBoundIp(), sftpOnly.getActualBoundPort(), "SFTP");
             } catch (IOException e) {
-                OutputLogger.error("Không thể khởi động SFTP: " + e.getMessage());
+                OutputLogger.error(I18n.t("service.sftp_start_err", e.getMessage()));
             }
         } else if (sftp == null || !sftp.isEnabled()) {
-            OutputLogger.muted(String.format("%-26s | Đang tắt (sftp-enable=false)", "SFTP"));
+            OutputLogger.muted(I18n.t("service.disabled_row", String.format("%-26s", "SFTP"), "sftp"));
         }
 
         if (ftp != null && ftp.isEnabled()) {
@@ -116,23 +117,20 @@ public class ServiceManager {
                 usedPorts.add(ftpSrv.getActualBoundPort());
                 logServiceStarted(ftp, ftpSrv.getActualBoundIp(), ftpSrv.getActualBoundPort(), "FTP");
                 if (ftp.isSmartPlexRoute()) {
-                    OutputLogger.info("Lưu ý FTP Passive: dùng dải cổng "
-                            + ("auto".equalsIgnoreCase(ftp.getPassivePorts()) ? "21200-21250" : ftp.getPassivePorts())
-                            + " (trên server chỉ mở 1 cổng, hãy dùng SFTP sftp:// qua cổng SmartPlex).");
+                    OutputLogger.info(I18n.t("service.ftp_passive_hint",
+                            ("auto".equalsIgnoreCase(ftp.getPassivePorts()) ? "21200-21250" : ftp.getPassivePorts())));
                 }
             } catch (IOException e) {
-                OutputLogger.error("Không thể khởi động FTP: " + e.getMessage());
+                OutputLogger.error(I18n.t("service.ftp_start_err", e.getMessage()));
             }
         } else {
-            OutputLogger.muted(String.format("%-26s | Đang tắt (ftp-enable=false)", "FTP"));
+            OutputLogger.muted(I18n.t("service.disabled_row", String.format("%-26s", "FTP"), "ftp"));
         }
 
         if (ssh != null && ssh.isEnabled() && sftp != null && sftp.isEnabled()
                 && !shareSshAndSftp && ssh.isSmartPlexRoute() && sftp.isSmartPlexRoute()) {
-            OutputLogger.warning("Lưu ý: SSH và SFTP đang chạy ở 2 cổng khác nhau nhưng đều bật smart-multiplexer-route=true. "
-                    + "Vì SSH và SFTP dùng chung giao thức khởi tạo 'SSH-2.0-', Smart Multiplexer sẽ chuyển mọi kết nối SSH/SFTP vào cổng SSH ("
-                    + (primarySshServer != null ? primarySshServer.getActualBoundPort() : "?") + "). "
-                    + "Đặt port=auto cho cả hai nếu muốn dùng chung trên Smart Multiplexer.");
+            OutputLogger.warning(I18n.t("service.ssh_sftp_split_warn",
+                    (primarySshServer != null ? primarySshServer.getActualBoundPort() : "?")));
         }
 
         this.started = true;
@@ -152,7 +150,7 @@ public class ServiceManager {
             this.lastConfigFingerprint = currentFp;
             return false;
         }
-        OutputLogger.info("Hot-Reload: Phát hiện thay đổi trong config/service.conf, đang khởi động lại các dịch vụ...");
+        OutputLogger.info(I18n.t("service.hotreload"));
         start();
         return true;
     }
@@ -179,7 +177,7 @@ public class ServiceManager {
             ftpServer = null;
         }
         if (log && started) {
-            OutputLogger.info("Các dịch vụ tích hợp (SSH/SFTP/FTP) đã dừng.");
+            OutputLogger.info(I18n.t("service.stopped"));
         }
         this.started = false;
     }
@@ -287,19 +285,19 @@ public class ServiceManager {
     }
 
     private static void logServiceStarted(ServiceConfig cfg, String boundIp, int boundPort, String label) {
-        String routeDesc = cfg.isSmartPlexRoute() ? "SmartPlex=ON" : "Trực tiếp (SmartPlex=OFF)";
-        OutputLogger.success(String.format("%-26s | %s:%d | user=%s | %s",
-                label, boundIp, boundPort, cfg.getUsername(), routeDesc));
+        String routeDesc = cfg.isSmartPlexRoute() ? I18n.t("service.route.mux") : I18n.t("service.route.direct");
+        OutputLogger.success(I18n.t("service.started_row",
+                String.format("%-26s", label), boundIp, boundPort, cfg.getUsername(), routeDesc));
     }
 
     private static String formatServiceStatus(String name, ServiceConfig cfg, String ip, int port) {
         if (cfg == null || !cfg.isEnabled()) {
-            return name + ": Tắt";
+            return I18n.t("service.status.off", name);
         }
         if (port <= 0 || ip == null) {
-            return name + ": Lỗi khởi động";
+            return I18n.t("service.status.err", name);
         }
-        return name + ": " + ip + ":" + port
-                + " (" + (cfg.isSmartPlexRoute() ? "SmartPlex=ON" : "Trực tiếp") + ")";
+        return I18n.t("service.status.up", name, ip, port,
+                cfg.isSmartPlexRoute() ? I18n.t("service.route.mux") : I18n.t("service.route.direct_short"));
     }
 }

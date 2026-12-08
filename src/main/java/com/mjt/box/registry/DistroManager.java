@@ -1,6 +1,7 @@
 package com.mjt.box.registry;
 
 import com.mjt.box.boot.HardwareProber;
+import com.mjt.box.i18n.I18n;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -27,7 +28,7 @@ public class DistroManager {
     public static List<DistroManifest> getAvailableDistros() throws Exception {
         InputStream is = DistroManager.class.getResourceAsStream("/distro-registry.json");
         if (is == null) {
-            throw new RuntimeException("Lỗi: Không tìm thấy tệp distro-registry.json trong resources.");
+            throw new RuntimeException(I18n.t("distro.registry.missing"));
         }
 
         String jsonContent = new String(is.readAllBytes(), StandardCharsets.UTF_8);
@@ -61,7 +62,7 @@ public class DistroManager {
         }
 
         if (distros.isEmpty()) {
-            throw new RuntimeException("Không tìm thấy hệ điều hành nào hỗ trợ kiến trúc CPU '" + cpuArch + "'.");
+            throw new RuntimeException(I18n.t("distro.registry.none", cpuArch));
         }
         return distros;
     }

@@ -1,5 +1,6 @@
 package com.mjt.box.network;
 
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.ui.OutputLogger;
 
 import java.io.IOException;
@@ -65,8 +66,7 @@ public class UdpForwarder {
         // Luồng dọn dẹp phiên hết hạn
         threadPool.submit(this::sessionCleanupLoop);
 
-        OutputLogger.success(String.format("UDP Forwarder [%s]: %s:%d → localhost:%d",
-            name, bindAddress, listenPort, targetPort));
+        OutputLogger.success(I18n.t("udp_fwd.started", name, bindAddress, listenPort, targetPort));
     }
 
     /**
@@ -86,7 +86,7 @@ public class UdpForwarder {
         if (threadPool != null) {
             threadPool.shutdownNow();
         }
-        OutputLogger.info("UDP Forwarder [" + name + "] đã dừng.");
+        OutputLogger.info(I18n.t("udp_fwd.stopped", name));
     }
 
     // ==========================================
@@ -107,7 +107,7 @@ public class UdpForwarder {
                     try {
                         return createSession(packet.getAddress(), packet.getPort());
                     } catch (IOException e) {
-                        OutputLogger.error("UDP [" + name + "] Không thể tạo phiên relay: " + e.getMessage());
+                        OutputLogger.error(I18n.t("udp_fwd.relay_err", name, e.getMessage()));
                         return null;
                     }
                 });
@@ -128,12 +128,12 @@ public class UdpForwarder {
 
             } catch (SocketException e) {
                 if (running) {
-                    OutputLogger.error("UDP [" + name + "] Socket bị đóng bất ngờ.");
+                    OutputLogger.error(I18n.t("udp_fwd.closed_err", name));
                 }
                 break;
             } catch (IOException e) {
                 if (running) {
-                    OutputLogger.error("UDP [" + name + "] Lỗi I/O: " + e.getMessage());
+                    OutputLogger.error(I18n.t("udp_fwd.io_err", name, e.getMessage()));
                 }
             }
         }

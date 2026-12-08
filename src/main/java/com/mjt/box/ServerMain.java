@@ -15,6 +15,7 @@ import com.mjt.box.config.ConfigManager;
 import com.mjt.box.config.MjtPaths;
 import com.mjt.box.config.StartupScriptManager;
 import com.mjt.box.engine.ProotOrchestrator;
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.network.NetworkConfig;
 import com.mjt.box.network.VirtualNetworkManager;
 import com.mjt.box.provision.DistroProvisioner;
@@ -28,16 +29,29 @@ public class ServerMain {
 
     public static void main(String[] args) {
         MjtPaths.init(new File("."));
+        ConfigManager.preloadSilent();
+
+        String cliLang = extractCliLangArg(args);
+        String resolvedLang = I18n.normalizeLocale(cliLang);
+        if (resolvedLang == null) {
+            resolvedLang = I18n.normalizeLocale(ConfigManager.get("language", "ask"));
+        }
+        if (resolvedLang == null) {
+            resolvedLang = ConsoleMenu.selectLanguage();
+        }
+        I18n.setLocale(resolvedLang);
+        I18n.ensureLangFiles();
 
         String releaseLabel = DistroManager.getMjtBoxReleaseLabel();
         OutputLogger.banner(
-                "MJT Box (" + releaseLabel + ") — Rootless Linux Sandbox & Smart Multiplexer",
-                "Multi-Protocol Tunnel • SSH / SFTP / FTP • PRoot Runtime");
+                I18n.t("app.banner.title", releaseLabel),
+                I18n.t("app.banner.subtitle"));
 
         boolean isNoGui = Arrays.asList(args).contains("nogui");
-        OutputLogger.kv("Chế độ vận hành", isNoGui ? "Standalone (Console / nogui)" : "Standalone (Console)");
-        OutputLogger.kv("Thư mục làm việc", MjtPaths.getBaseDir().getAbsolutePath());
-        OutputLogger.kv("Khởi tạo dữ liệu", MjtPaths.MJT_DIR + "/ | config/");
+        OutputLogger.kv(I18n.t("app.mode.label"),
+                I18n.t(isNoGui ? "app.mode.standalone.nogui" : "app.mode.standalone"));
+        OutputLogger.kv(I18n.t("app.workdir.label"), MjtPaths.getBaseDir().getAbsolutePath());
+        OutputLogger.kv(I18n.t("app.datadir.label"), MjtPaths.MJT_DIR + "/ | config/ | " + I18n.EXTERNAL_LANG_DIR + "/");
         OutputLogger.lightRule();
 
         ConfigManager.loadConfig();
@@ -45,8 +59,8 @@ public class ServerMain {
         NetworkConfig.ensureConfigFile();
         HardwareProber.verifyHostEnvironment();
         File startupFile = StartupScriptManager.ensureStartupFile();
-        OutputLogger.info("Tệp lệnh khởi động: " + startupFile.getPath()
-                + " (" + StartupScriptManager.countExecutableLines() + " dòng lệnh)");
+        OutputLogger.info(I18n.t("app.startup.file",
+                startupFile.getPath(), StartupScriptManager.countExecutableLines()));
 
         try {
             String[] env = ensureEnvironmentProvisioned(true, null);
@@ -76,32 +90,48 @@ public class ServerMain {
 
                     boolean requestedByCmd = StartupScriptManager.consumeRestartMarker();
                     if (requestedByCmd) {
-                        OutputLogger.info("Nhận được yêu cầu chạy lại '" + StartupScriptManager.STARTUP_FILE
-                                + "' từ lệnh 'mjt-restart'.");
+                        OutputLogger.info(I18n.t("app.prerun.restart_req", StartupScriptManager.STARTUP_FILE));
                     } else {
-                        OutputLogger.info("Phiên làm việc PRoot vừa kết thúc.");
+                        OutputLogger.info(I18n.t("app.prerun.ended"));
                     }
 
                     if (askRestartConfirmation(System.in, System.out)) {
-                        OutputLogger.info("Đã xác nhận! Đang nạp lại cấu hình và khởi động lại PRoot...");
+                        OutputLogger.info(I18n.t("app.prerun.reloading"));
                         ConfigManager.loadConfig();
+                        String updatedLang = I18n.normalizeLocale(ConfigManager.get("language", ""));
+                        if (updatedLang != null) {
+                            I18n.setLocale(updatedLang);
+                        }
+                        I18n.ensureLangFiles();
                         StartupScriptManager.normalizeAndRead();
                     } else {
                         keepRunning = false;
                     }
                 }
             } finally {
-                // ==========================================
-                // DỌN DẸP: Dừng mạng ảo và dịch vụ tích hợp khi thoát
-                // ==========================================
                 networkManager.stop();
                 serviceManager.stop();
             }
 
         } catch (Exception e) {
-            System.err.println("\n[MJT-Fatal] Lỗi hệ thống nghiêm trọng: " + e.getMessage());
+            System.err.println("\n[MJT-Fatal] " + I18n.t("app.fatal", e.getMessage()));
             e.printStackTrace();
         }
+    }
+
+    private static String extractCliLangArg(String[] args) {
+        if (args == null) return null;
+        for (int i = 0; i < args.length; i++) {
+            String a = args[i];
+            if (a == null) continue;
+            if (a.startsWith("--lang=") || a.startsWith("-lang=")) {
+                return a.substring(a.indexOf('=') + 1);
+            }
+            if (("--lang".equals(a) || "-lang".equals(a)) && i + 1 < args.length) {
+                return args[i + 1];
+            }
+        }
+        return null;
     }
 
     private static void printStartupSummary(ServiceManager serviceManager,
@@ -111,34 +141,32 @@ public class ServerMain {
         boolean udpActive = networkManager.isMultiplexerUdpActive();
         String netDesc;
         if (!networkManager.isStarted()) {
-            netDesc = "Đang tắt (enabled=false trong " + NetworkConfig.CONFIG_FILE + ")";
+            netDesc = I18n.t("app.summary.net.disabled", NetworkConfig.CONFIG_FILE);
         } else if (muxPort > 0) {
-            netDesc = "Smart Multiplexer cổng " + muxPort + (udpActive ? " (TCP + UDP)" : " (TCP)");
+            netDesc = I18n.t("app.summary.net.mux", muxPort, udpActive ? "TCP + UDP" : "TCP");
         } else {
-            netDesc = "Hoạt động (Forwarding / Router)";
+            netDesc = I18n.t("app.summary.net.active");
         }
 
-        OutputLogger.section("TỔNG QUAN HỆ THỐNG SẴN SÀNG", "READY");
-        OutputLogger.kv("Cổng dồn kênh", netDesc);
-        OutputLogger.kv("Dịch vụ kết nối", String.join(" | ", serviceManager.getStatusSummaries()));
-        OutputLogger.kv("Linux Sandbox", targetRootfs + " (" + targetShell + ")");
-        OutputLogger.kv("Tệp khởi động", StartupScriptManager.STARTUP_FILE
-                + " (" + StartupScriptManager.countExecutableLines() + " dòng lệnh)");
-        OutputLogger.kv("Lệnh nhanh", "'exit' (thoát) | 'mjt-restart' (chạy lại startup)");
+        OutputLogger.section(I18n.t("app.summary.section"), I18n.t("app.summary.tag"));
+        OutputLogger.kv(I18n.t("app.summary.label.mux"), netDesc);
+        OutputLogger.kv(I18n.t("app.summary.label.services"), String.join(" | ", serviceManager.getStatusSummaries()));
+        OutputLogger.kv(I18n.t("app.summary.label.sandbox"), targetRootfs + " (" + targetShell + ")");
+        OutputLogger.kv(I18n.t("app.summary.label.startup"), I18n.t("app.summary.label.startup_val",
+                StartupScriptManager.STARTUP_FILE, StartupScriptManager.countExecutableLines()));
+        OutputLogger.kv(I18n.t("app.summary.label.quick"), I18n.t("app.summary.quick_val"));
         OutputLogger.heavyRule();
         OutputLogger.plain("");
     }
 
     /**
-     * Hỏi xác nhận Có/Không trước khi khởi động lại PRoot và chạy lại
-     * startup-commands.sh.
-     * Không đóng luồng đầu vào để bảo vệ System.in.
+     * Prompts Yes/No confirmation before restarting PRoot and re-running startup-commands.sh.
+     * Never closes the input stream to preserve System.in.
      */
     public static boolean askRestartConfirmation(InputStream in, PrintStream out) {
         out.println("\n" + "=".repeat(OutputLogger.UI_WIDTH));
-        out.println("[?] Bạn có muốn khởi động lại PRoot để chạy lại '"
-                + StartupScriptManager.STARTUP_FILE + "' không?");
-        out.print("    Nhập 'y' / 'co' (Có) hoặc 'n' / 'khong' (Không) [y/N]: ");
+        out.println("[?] " + I18n.t("app.confirm.restart", StartupScriptManager.STARTUP_FILE));
+        out.print(I18n.t("app.confirm.prompt"));
         out.flush();
 
         BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
@@ -155,7 +183,7 @@ public class ServerMain {
                 if (StartupScriptManager.isAffirmative(trimmed)) {
                     return true;
                 }
-                out.print("[-] Lựa chọn không hợp lệ. Vui lòng nhập 'y' (Có) hoặc 'n' (Không) [y/N]: ");
+                out.print(I18n.t("app.confirm.invalid"));
                 out.flush();
             }
         } catch (IOException e) {
@@ -195,22 +223,22 @@ public class ServerMain {
             if (DistroProvisioner.isRootfsHealthy(rootfsDir, targetShell)
                     && prootBinary != null && prootBinary.exists() && prootBinary.length() > 0) {
                 needsProvisioning = false;
-                OutputLogger.success("Tìm thấy Profile hợp lệ: " + targetRootfs);
+                OutputLogger.success(I18n.t("app.profile.valid", targetRootfs));
             } else {
-                OutputLogger.warning("Phát hiện dữ liệu vật lý bị mất hoặc chưa giải nén hoàn chỉnh (Rootfs/PRoot)!");
-                OutputLogger.info("Đang dọn dẹp cấu hình rác và tiến hành Tự chữa lành (Self-Healing)...");
+                OutputLogger.warning(I18n.t("app.profile.corrupt"));
+                OutputLogger.info(I18n.t("app.profile.selfheal"));
                 profile.delete();
             }
         }
 
         if (needsProvisioning) {
-            OutputLogger.info("Kích hoạt Setup Wizard...");
+            OutputLogger.info(I18n.t("app.wizard.start"));
 
             String autoBootConfig = ConfigManager.get("auto-boot-os", "");
             String distroId;
 
             if (!autoBootConfig.isEmpty()) {
-                OutputLogger.info("Chế độ Auto-boot được kích hoạt: " + autoBootConfig);
+                OutputLogger.info(I18n.t("app.autoboot.active", autoBootConfig));
                 distroId = autoBootConfig;
             } else if (allowInteractiveMenu) {
                 distroId = ConsoleMenu.showAndSelect();
@@ -218,8 +246,7 @@ public class ServerMain {
                 distroId = (fallbackDistroId != null && !fallbackDistroId.isEmpty())
                         ? fallbackDistroId
                         : DistroManager.getDefaultDistroId();
-                OutputLogger.warning("Chế độ không tương tác (Plugin): sử dụng distro mặc định '" + distroId
-                        + "' (có thể đổi bằng auto-boot-os trong mjt.conf).");
+                OutputLogger.warning(I18n.t("app.plugin.default_distro", distroId));
             }
 
             String[] provisionResult = DistroProvisioner.install(distroId);
@@ -231,7 +258,7 @@ public class ServerMain {
                 parent.mkdirs();
             }
             Files.writeString(profile.toPath(), targetRootfs + "|" + targetShell);
-            OutputLogger.success("Đã lưu cấu hình vòng đời mới vào " + profile.getPath());
+            OutputLogger.success(I18n.t("app.profile.saved", profile.getPath()));
         }
 
         return new String[] { targetRootfs, targetShell };

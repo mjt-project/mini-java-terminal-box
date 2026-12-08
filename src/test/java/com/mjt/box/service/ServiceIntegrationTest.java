@@ -1,13 +1,17 @@
 package com.mjt.box.service;
 
+import com.mjt.box.config.ConfigManager;
 import com.mjt.box.config.MjtPaths;
 import com.mjt.box.config.StartupScriptManager;
 import com.mjt.box.engine.ProotOrchestrator;
-import com.mjt.box.provision.DistroProvisioner;
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.network.NetworkConfig;
 import com.mjt.box.network.ServiceEndpoint;
 import com.mjt.box.network.SimpleJsonParser;
 import com.mjt.box.network.VirtualNetworkManager;
+import com.mjt.box.network.multiplexer.ProtocolType;
+import com.mjt.box.provision.DistroProvisioner;
+import com.mjt.box.ui.ConsoleMenu;
 import com.sun.net.httpserver.HttpServer;
 import org.apache.sshd.client.SshClient;
 import org.apache.sshd.client.channel.ChannelShell;
@@ -22,13 +26,16 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
+import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -38,8 +45,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -950,6 +960,106 @@ class ServiceIntegrationTest {
 
             writer.write("QUIT\r\n");
             writer.flush();
+        }
+    }
+
+    @Test
+    void bilingualTranslationBundlesHaveMatchingKeysAndRuntimeOverrides() throws Exception {
+        Properties enProps = new Properties();
+        Properties viProps = new Properties();
+        try (InputStream enIn = I18n.class.getResourceAsStream("/lang/en.properties");
+             InputStream viIn = I18n.class.getResourceAsStream("/lang/vi.properties")) {
+            assertNotNull(enIn, "Bundled /lang/en.properties must exist");
+            assertNotNull(viIn, "Bundled /lang/vi.properties must exist");
+            enProps.load(new InputStreamReader(enIn, StandardCharsets.UTF_8));
+            viProps.load(new InputStreamReader(viIn, StandardCharsets.UTF_8));
+        }
+
+        assertFalse(enProps.isEmpty(), "en.properties must not be empty");
+        assertEquals(enProps.stringPropertyNames(), viProps.stringPropertyNames(),
+                "en.properties and vi.properties must define identical translation keys");
+
+        Pattern placeholderPat = Pattern.compile("\\{\\d+\\}");
+        for (String key : enProps.stringPropertyNames()) {
+            Set<String> enPh = new HashSet<>();
+            Matcher mEn = placeholderPat.matcher(enProps.getProperty(key, ""));
+            while (mEn.find()) enPh.add(mEn.group());
+
+            Set<String> viPh = new HashSet<>();
+            Matcher mVi = placeholderPat.matcher(viProps.getProperty(key, ""));
+            while (mVi.find()) viPh.add(mVi.group());
+
+            assertEquals(enPh, viPh, "Placeholder mismatch for translation key: " + key);
+        }
+
+        String previousLocale = I18n.getCurrentLocale();
+        try {
+            MjtPaths.init(tempDir.toFile());
+            I18n.ensureLangFiles();
+
+            Path langDir = tempDir.resolve("config").resolve("lang");
+            Path extEn = langDir.resolve("en.properties");
+            Path extVi = langDir.resolve("vi.properties");
+            assertTrue(Files.isDirectory(langDir), "config/lang directory must be created");
+            assertTrue(Files.isRegularFile(extEn), "config/lang/en.properties must be exported");
+            assertTrue(Files.isRegularFile(extVi), "config/lang/vi.properties must be exported");
+
+            String updatedEn = Files.readString(extEn, StandardCharsets.UTF_8)
+                    + "\napp.summary.section=CUSTOM EN OVERVIEW\n";
+            Files.writeString(extEn, updatedEn, StandardCharsets.UTF_8);
+
+            I18n.setLocale("en");
+            assertEquals("CUSTOM EN OVERVIEW", I18n.t("app.summary.section"));
+
+            I18n.setLocale("vi");
+            assertNotEquals("CUSTOM EN OVERVIEW", I18n.t("app.summary.section"));
+        } finally {
+            I18n.setLocale(previousLocale);
+        }
+    }
+
+    @Test
+    void startupLanguageSelectorAndRuntimeSwitchingWorkEndToEnd() throws Exception {
+        String previousLocale = I18n.getCurrentLocale();
+        try {
+            MjtPaths.init(tempDir.toFile());
+            I18n.ensureLangFiles();
+
+            ByteArrayOutputStream out1 = new ByteArrayOutputStream();
+            String selectedEn = ConsoleMenu.selectLanguage(
+                    new ByteArrayInputStream("abc\n1\n".getBytes(StandardCharsets.UTF_8)),
+                    new PrintStream(out1, true, StandardCharsets.UTF_8));
+            assertEquals("en", selectedEn);
+            String promptText = out1.toString(StandardCharsets.UTF_8);
+            assertTrue(promptText.contains("Please select a language"));
+            assertTrue(promptText.contains("Vui lòng chọn ngôn ngữ"));
+            assertTrue(promptText.contains("1. English"));
+            assertTrue(promptText.contains("2. Tiếng Việt"));
+
+            ByteArrayOutputStream out2 = new ByteArrayOutputStream();
+            String selectedVi = ConsoleMenu.selectLanguage(
+                    new ByteArrayInputStream("2\n".getBytes(StandardCharsets.UTF_8)),
+                    new PrintStream(out2, true, StandardCharsets.UTF_8));
+            assertEquals("vi", selectedVi);
+
+            I18n.setLocale("en");
+            assertEquals("SYSTEM READY OVERVIEW", I18n.t("app.summary.section"));
+            assertEquals("Unknown (Fallback)", ProtocolType.UNKNOWN.getDescription());
+
+            I18n.setLocale("vi");
+            assertEquals("TỔNG QUAN HỆ THỐNG SẴN SÀNG", I18n.t("app.summary.section"));
+            assertEquals("Không xác định (Fallback)", ProtocolType.UNKNOWN.getDescription());
+
+            ConfigManager.loadConfig();
+            String confText = Files.readString(tempDir.resolve("mjt.conf"), StandardCharsets.UTF_8);
+            assertTrue(confText.contains("language=ask"));
+
+            ConfigManager.updateLanguageSetting("en");
+            String updatedConf = Files.readString(tempDir.resolve("mjt.conf"), StandardCharsets.UTF_8);
+            assertTrue(updatedConf.contains("language=en"));
+            assertEquals("en", ConfigManager.get("language", ""));
+        } finally {
+            I18n.setLocale(previousLocale);
         }
     }
 
