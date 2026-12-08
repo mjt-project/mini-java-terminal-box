@@ -32,16 +32,13 @@ public class ConsoleMenu {
             System.err.println("[-] Không tìm thấy hệ điều hành nào hỗ trợ kiến trúc CPU của bạn.");
             System.exit(1);
         }
-        System.out.println("==================================================");
-        // Vẽ giao diện Menu
-        System.out.println("\n==================================================");
-        System.out.println("   DANH SÁCH HỆ ĐIỀU HÀNH HỖ TRỢ (DỰA TRÊN CPU)   ");
-        System.out.println("==================================================");
+        OutputLogger.section("CHỌN HỆ ĐIỀU HÀNH LINUX ĐỂ CÀI ĐẶT",
+                com.mjt.box.boot.HardwareProber.getSystemArchitecture());
 
         for (int i = 0; i < distros.size(); i++) {
-            System.out.printf("  [%d] %s%n", i + 1, distros.get(i).getDisplayName());
+            OutputLogger.plain(String.format("  [%d] %s", i + 1, distros.get(i).getDisplayName()));
         }
-        System.out.println("==================================================");
+        OutputLogger.lightRule();
 
         // Vòng lặp Vô tận (Infinite Loop) chống người dùng nhập sai
         int choice = -1;

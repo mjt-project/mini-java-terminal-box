@@ -4,7 +4,6 @@ import com.mjt.box.network.multiplexer.MiniAiEngine;
 import com.mjt.box.network.multiplexer.SmartMultiplexer;
 import com.mjt.box.service.ServiceConfigManager;
 import com.mjt.box.service.ServiceManager;
-import com.mjt.box.ui.ConsoleColors;
 import com.mjt.box.ui.OutputLogger;
 
 import java.io.File;
@@ -58,10 +57,7 @@ public class VirtualNetworkManager {
             return;
         }
 
-        System.out.println();
-        System.out.println(ConsoleColors.CYAN + "==================================================" + ConsoleColors.RESET);
-        System.out.println(ConsoleColors.CYAN + "       MJT Virtual Network Manager                " + ConsoleColors.RESET);
-        System.out.println(ConsoleColors.CYAN + "==================================================" + ConsoleColors.RESET);
+        OutputLogger.section("MẠNG ẢO & SMART MULTIPLEXER", NetworkConfig.CONFIG_FILE);
 
         int successCount = 0;
         int failCount = 0;
@@ -156,16 +152,15 @@ public class VirtualNetworkManager {
         }
 
         // ===== BÁO CÁO KẾT QUẢ =====
-        System.out.println(ConsoleColors.CYAN + "==================================================" + ConsoleColors.RESET);
+        OutputLogger.lightRule();
         if (successCount > 0) {
-            OutputLogger.success("Mạng ảo MJT đã sẵn sàng! Dịch vụ hoạt động: " + successCount
-                + (failCount > 0 ? " | Thất bại: " + failCount : ""));
+            OutputLogger.success("Mạng ảo MJT đã sẵn sàng (dịch vụ hoạt động: " + successCount
+                + (failCount > 0 ? " | thất bại: " + failCount : "") + ")");
         } else if (failCount > 0) {
             OutputLogger.error("Không có dịch vụ mạng nào khởi động được!");
         } else {
             OutputLogger.warning("Không có dịch vụ mạng nào được kích hoạt.");
         }
-        System.out.println();
 
         this.started = true;
 

@@ -330,21 +330,44 @@ public class SmartMultiplexer {
     }
 
     private void printServiceGroups() {
-        OutputLogger.info(String.format("  [Tầng 1 - Service SSH/SFTP/FTP (%dms)]: %s",
-                sshCheckTimeoutMs, formatEndpointList(shellServices)));
-        OutputLogger.info(String.format("  [Tầng 2 - TCP Web Path/Group (%dms)]: %s",
-                webCheckTimeoutMs, formatEndpointList(tcpWebServices)));
-        OutputLogger.info("  [Tầng 3 - TCP Other (Round-Robin + Mini AI)]: "
-                + formatEndpointList(tcpOtherServices));
+        printLayerSection("Tầng 1 • Shell & File (" + sshCheckTimeoutMs + "ms)", shellServices, false);
+        printLayerSection("Tầng 2 • Web Routing (" + webCheckTimeoutMs + "ms)", tcpWebServices, true);
+        printLayerSection("Tầng 3 • TCP Khác (Round-Robin + Mini AI)", tcpOtherServices, false);
         if (!udpWebServices.isEmpty() || !udpOtherServices.isEmpty()) {
-            OutputLogger.info("  [Luồng UDP - MCPE/Web QUIC]: Web=" + formatEndpointList(udpWebServices)
-                    + " | Other=" + formatEndpointList(udpOtherServices));
+            List<ServiceEndpoint> allUdp = new ArrayList<>();
+            allUdp.addAll(udpWebServices);
+            allUdp.addAll(udpOtherServices);
+            printLayerSection("Luồng UDP • MCPE / Web QUIC", allUdp, false);
         }
     }
 
-    private static String formatEndpointList(List<ServiceEndpoint> list) {
-        if (list == null || list.isEmpty()) return "(trống)";
-        return list.toString();
+    private static void printLayerSection(String title, List<ServiceEndpoint> list, boolean isWebLayer) {
+        if (list == null || list.isEmpty()) {
+            OutputLogger.plain("  • " + title + " : (trống)");
+            return;
+        }
+        OutputLogger.plain("  • " + title);
+        for (int i = 0; i < list.size(); i++) {
+            ServiceEndpoint ep = list.get(i);
+            String branch = (i == list.size() - 1) ? "└─ " : "├─ ";
+            String target = !ep.isEnabled()
+                    ? "OFF (disabled)"
+                    : (ep.getPort() > 0 ? ep.getIp() + ":" + ep.getPort() : "auto (chưa gán cổng)");
+            StringBuilder meta = new StringBuilder();
+            if (isWebLayer) {
+                meta.append("path=").append(ep.getPath());
+                if (ep.isWebMain()) {
+                    meta.append(" [web_main]");
+                }
+                if ("/404".equalsIgnoreCase(normalizeRoutePath(ep.getPath()))) {
+                    meta.append(" [404]");
+                }
+            } else {
+                meta.append(ep.getType());
+            }
+            OutputLogger.plain(String.format("    %s%-18s -> %-21s (%s)",
+                    branch, ep.getDisplayName(), target, meta));
+        }
     }
 
     public void stop() {

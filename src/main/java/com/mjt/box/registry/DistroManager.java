@@ -112,6 +112,28 @@ public class DistroManager {
         } catch (Exception e) {
             // Nuốt lỗi nếu không đọc được file
         }
-        return "0.1.0"; // mjt-box fallback version
+        return "0.2.2"; // mjt-box fallback version
+    }
+
+    /**
+     * Truy xuất nhãn phát hành đầy đủ (vd: "release v0.2.2") từ app.properties.
+     */
+    public static String getMjtBoxReleaseLabel() {
+        try (java.io.InputStream is = DistroManager.class.getResourceAsStream("/app.properties")) {
+            if (is != null) {
+                java.util.Properties props = new java.util.Properties();
+                props.load(is);
+                String label = props.getProperty("release.label");
+                if (label != null && !label.trim().isEmpty()) {
+                    return label.trim();
+                }
+                String ver = props.getProperty("version");
+                if (ver != null && !ver.trim().isEmpty()) {
+                    return "release v" + ver.trim();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return "release v" + getMjtBoxVersion();
     }
 }

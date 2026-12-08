@@ -2,7 +2,6 @@ package com.mjt.box.service;
 
 import com.mjt.box.config.MjtPaths;
 import com.mjt.box.network.ServiceEndpoint;
-import com.mjt.box.ui.ConsoleColors;
 import com.mjt.box.ui.OutputLogger;
 
 import java.io.IOException;
@@ -56,9 +55,7 @@ public class ServiceManager {
             return;
         }
 
-        System.out.println(ConsoleColors.CYAN + "--------------------------------------------------" + ConsoleColors.RESET);
-        System.out.println(ConsoleColors.CYAN + "       MJT Built-in Services (SSH / SFTP / FTP)   " + ConsoleColors.RESET);
-        System.out.println(ConsoleColors.CYAN + "--------------------------------------------------" + ConsoleColors.RESET);
+        OutputLogger.section("DỊCH VỤ TÍCH HỢP (SSH / SFTP / FTP)", ServiceConfigManager.SERVICE_CONFIG_FILE);
 
         Set<Integer> usedPorts = new HashSet<>();
         Path hostKeyPath = MjtPaths.resolve(HOST_KEY_RELATIVE_PATH).toPath();
@@ -88,6 +85,8 @@ public class ServiceManager {
                 OutputLogger.error("Không thể khởi động SSH" + (shareSshAndSftp ? "+SFTP" : "")
                         + ": " + e.getMessage());
             }
+        } else {
+            OutputLogger.muted(String.format("%-26s | Đang tắt (ssh-enable=false)", "SSH"));
         }
 
         if (sftp != null && sftp.isEnabled() && !shareSshAndSftp) {
@@ -105,6 +104,8 @@ public class ServiceManager {
             } catch (IOException e) {
                 OutputLogger.error("Không thể khởi động SFTP: " + e.getMessage());
             }
+        } else if (sftp == null || !sftp.isEnabled()) {
+            OutputLogger.muted(String.format("%-26s | Đang tắt (sftp-enable=false)", "SFTP"));
         }
 
         if (ftp != null && ftp.isEnabled()) {
@@ -115,13 +116,15 @@ public class ServiceManager {
                 usedPorts.add(ftpSrv.getActualBoundPort());
                 logServiceStarted(ftp, ftpSrv.getActualBoundIp(), ftpSrv.getActualBoundPort(), "FTP");
                 if (ftp.isSmartPlexRoute()) {
-                    OutputLogger.info("[FTP] Lưu ý FileZilla: FTP Passive cần mở thêm dải cổng "
+                    OutputLogger.info("Lưu ý FTP Passive: dùng dải cổng "
                             + ("auto".equalsIgnoreCase(ftp.getPassivePorts()) ? "21200-21250" : ftp.getPassivePorts())
-                            + " trên tường lửa/VPS; nếu server chỉ có 1 cổng duy nhất, hãy dùng SFTP (sftp://) trên FileZilla với cùng cổng SmartPlex.");
+                            + " (trên server chỉ mở 1 cổng, hãy dùng SFTP sftp:// qua cổng SmartPlex).");
                 }
             } catch (IOException e) {
                 OutputLogger.error("Không thể khởi động FTP: " + e.getMessage());
             }
+        } else {
+            OutputLogger.muted(String.format("%-26s | Đang tắt (ftp-enable=false)", "FTP"));
         }
 
         if (ssh != null && ssh.isEnabled() && sftp != null && sftp.isEnabled()

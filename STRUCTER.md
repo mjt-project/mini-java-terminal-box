@@ -1,10 +1,10 @@
 # Kiến trúc mã nguồn (Project Structure)
 
-Tài liệu mô tả cấu trúc mã nguồn Java và các thành phần chính trong **MJT Box (`v0.2.1`)**.
+Tài liệu mô tả cấu trúc mã nguồn Java và các thành phần chính trong **MJT Box (`release v0.2.2`)**.
 
 ```text
 mjt-box/
-├── pom.xml                                  # Cấu hình Maven build & Shade Plugin (xuất target/mjt-box_<version>.jar)
+├── pom.xml                                  # Cấu hình Maven build & Shade Plugin (xuất target/mjt-box-release-<version>.jar)
 ├── start.sh                                 # Trình khởi chạy Linux Standalone (tự kiểm tra/cài JRE vào .mjt-box/jre/)
 ├── README.md                                # Tài liệu hướng dẫn sử dụng chính
 ├── CHANGELOG.md                             # Nhật ký thay đổi theo phiên bản

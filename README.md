@@ -1,6 +1,6 @@
 # MJT Box
 
-[![Version](https://img.shields.io/badge/version-0.2.1-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-release%20v0.2.2-blue.svg)](CHANGELOG.md)
 [![Status](https://img.shields.io/badge/status-active%20development-yellow.svg)](#trạng-thái-phát-triển)
 [![Java](https://img.shields.io/badge/Java-11%2B-orange.svg)](#yêu-cầu-hệ-thống)
 [![Mode](https://img.shields.io/badge/mode-Standalone%20%7C%20Paper%20Plugin-success.svg)](#cài-đặt-và-khởi-chạy)
@@ -47,7 +47,7 @@ mvn clean test package
 Tệp shaded JAR hoàn chỉnh được xuất tại:
 
 ```text
-target/mjt-box_0.2.1.jar
+target/mjt-box-release-0.2.2.jar
 ```
 
 > Có thể đổi tên thành `server.jar` nếu chạy trên panel yêu cầu tên tệp cố định (ví dụ Pterodactyl).
@@ -64,13 +64,13 @@ chmod +x start.sh
 **Hoặc chạy trực tiếp bằng Java:**
 
 ```bash
-java -jar target/mjt-box_0.2.1.jar nogui
+java -jar target/mjt-box-release-0.2.2.jar nogui
 ```
 
 Khi khởi chạy lần đầu, MJT Box tự sinh `mjt.conf`, `startup-commands.sh`, thư mục `config/` (`service.conf`, `network.json`) và thư mục runtime `.mjt-box/`.
 
 ### 3. Chế độ Minecraft Paper Plugin
-1. Chép `target/mjt-box_0.2.1.jar` vào thư mục `plugins/` và khởi động server.
+1. Chép `target/mjt-box-release-0.2.2.jar` vào thư mục `plugins/` và khởi động server.
 2. Thư mục dữ liệu plugin nằm tại `plugins/MJTBox/` (trên PatchBukkit nằm tại `plugins/data/patchbukkit/paper-runtime/plugins/MJTBox/`).
 3. Các lệnh quản trị (quyền `mjt.admin`, mặc định OP):
    - `/mjt status` — xem trạng thái mạng ảo, PRoot và đường dẫn `startup-commands.sh`
@@ -256,7 +256,7 @@ Quyền yêu cầu: `mjt.admin` (mặc định `OP`).
 
 Nếu gặp lỗi trong quá trình cài đặt, vận hành hoặc muốn đóng góp ý tưởng cải thiện dự án, vui lòng mở một báo cáo tại **[GitHub Issues](https://github.com/mjt-project/mjt-box/issues)** và cung cấp đầy đủ thông tin sau để được hỗ trợ nhanh nhất:
 
-1. **Phiên bản & Chế độ chạy**: Phiên bản MJT Box đang dùng (vd: `v0.2.1`) và chế độ `Standalone` hay `Paper/Spigot Plugin`.
+1. **Phiên bản & Chế độ chạy**: Phiên bản MJT Box đang dùng (vd: `release v0.2.2`) và chế độ `Standalone` hay `Paper/Spigot Plugin`.
 2. **Thông tin môi trường**: Hệ điều hành máy chủ (Linux, Docker/Panel, Termux, WSL, Windows), kiến trúc CPU (`x86_64`, `aarch64`...), distro PRoot đang chạy và phiên bản Java (`java -version`).
 3. **Các bước tái hiện lỗi**: Câu lệnh đã nhập, đường dẫn URL đã truy cập hoặc thao tác cụ thể gây ra lỗi.
 4. **Nhật ký lỗi (Logs)**: Toàn bộ thông báo lỗi / stack trace trên console, kết quả `/mjt status` hoặc `/mjt log` (nếu có).

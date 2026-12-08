@@ -1,7 +1,7 @@
 #!/bin/sh
 # ==============================================================================
 # MJT Box Standalone Launcher
-# Tự động tìm mjt-box_<version>.jar và phát hiện Java phù hợp môi trường
+# Tự động tìm mjt-box-release-<version>.jar (hoặc mjt-box_<version>.jar) và phát hiện Java phù hợp môi trường
 # (Termux / Alpine / Docker / Linux thuần).
 # ==============================================================================
 set -e
@@ -10,14 +10,14 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
 JAR_FILE=""
-for candidate in "$SCRIPT_DIR"/mjt-box_*.jar "$SCRIPT_DIR"/target/mjt-box_*.jar; do
+for candidate in "$SCRIPT_DIR"/mjt-box_*.jar "$SCRIPT_DIR"/mjt-box-*.jar "$SCRIPT_DIR"/target/mjt-box_*.jar "$SCRIPT_DIR"/target/mjt-box-*.jar; do
     if [ -f "$candidate" ]; then
         JAR_FILE="$candidate"
     fi
 done
 
 if [ -z "$JAR_FILE" ]; then
-    echo "[!] Không tìm thấy file mjt-box_<version>.jar (hãy chạy 'mvn package -DskipTests' trước)." >&2
+    echo "[!] Không tìm thấy file mjt-box-release-<version>.jar (hãy chạy 'mvn package -DskipTests' trước)." >&2
     exit 1
 fi
 

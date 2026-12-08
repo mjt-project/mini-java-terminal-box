@@ -4,6 +4,19 @@ Tất cả các thay đổi đáng chú ý của **MJT Box** đều được ghi
 
 ---
 
+## [release v0.2.2] - 2026-12-08
+
+### Changed
+- **Giao diện khởi động chuyên nghiệp (`OutputLogger`, `ServerMain`, `SmartMultiplexer`, `ServiceManager`, `MjtPaperPlugin`)**:
+  - Định dạng lại toàn bộ màn hình khởi động theo từng khối chức năng có chiều rộng thống nhất (`Banner` → `Dịch vụ tích hợp` → `Mạng ảo & Smart Multiplexer` dạng cây phân tầng → `Tổng quan hệ thống sẵn sàng`).
+  - Tinh gọn thông điệp khởi chạy/dừng PRoot trong `ProotOrchestrator` và căn cột trạng thái cho lệnh `/mjt status` trong `MjtPaperPlugin`.
+  - Dọn khung lặp trong `ConsoleMenu` khi chọn distro cài đặt lần đầu.
+- **Đóng gói & Nhãn phát hành (`release v0.2.2`)**:
+  - Chuẩn hóa nhãn phiên bản hiển thị thành `release v0.2.2` (`app.properties` & `DistroManager.getMjtBoxReleaseLabel()`) và xuất tệp shaded JAR tại `target/mjt-box-release-0.2.2.jar`.
+  - Cập nhật `start.sh` để tự nhận diện cả `mjt-box-release-*.jar` lẫn `mjt-box_*.jar`.
+
+---
+
 ## [0.2.1] - 2026-12-07
 
 ### Added

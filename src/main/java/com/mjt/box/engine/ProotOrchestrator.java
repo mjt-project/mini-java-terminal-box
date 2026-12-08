@@ -171,7 +171,7 @@ public class ProotOrchestrator {
 
     public void bootEnvironment(String rootfsDir, String shellPath, boolean interactive, Consumer<String> lineListener)
             throws Exception {
-        OutputLogger.info("Đang nạp lõi Engine. Chuẩn bị đoạt quyền I/O...");
+        OutputLogger.info("Đang khởi chạy phiên PRoot Linux...");
 
         HostProfile profile = HardwareProber.probeHost();
         File rawBaseDir = MjtPaths.getBaseDir();
@@ -226,7 +226,7 @@ public class ProotOrchestrator {
         Thread hook = new Thread(() -> {
             Process proc = this.prootProcess;
             if (proc != null && proc.isAlive()) {
-                System.out.println("\n[MJT-Engine] Tín hiệu ngắt cấp bách! Đang tiêu diệt tiến trình ngầm...");
+                System.out.println("\n[MJT-Engine] Đang dừng tiến trình PRoot nền...");
                 proc.destroyForcibly();
             }
         }, "MJT-PRoot-ShutdownHook");
@@ -252,7 +252,7 @@ public class ProotOrchestrator {
             outputPump.start();
         }
 
-        OutputLogger.success("Đã truy cập thành công! Bàn giao Terminal cho Kernel ảo...\n");
+        OutputLogger.success("Terminal PRoot đã sẵn sàng.\n");
 
         started.waitFor();
         if (outputPump != null) {
@@ -268,7 +268,7 @@ public class ProotOrchestrator {
             unregisterShutdownHook();
         }
 
-        OutputLogger.info("Phiên làm việc kết thúc. Đã đóng gói và giải phóng vùng nhớ ảo.");
+        OutputLogger.info("Phiên làm việc PRoot đã đóng.");
     }
 
     private static final class ProotLaunchContext {

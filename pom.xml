@@ -6,7 +6,7 @@
 
     <groupId>com.mjt</groupId>
     <artifactId>mjt-box</artifactId>
-    <version>0.2.1</version>
+    <version>0.2.2</version>
     <packaging>jar</packaging>
 
     <name>MJT Box</name>
@@ -15,6 +15,8 @@
     <properties>
         <maven.compiler.release>11</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <release.channel>release</release.channel>
+        <release.label>${release.channel} v${project.version}</release.label>
         <sshd.version>2.14.0</sshd.version>
         <ftpserver.version>1.2.1</ftpserver.version>
         <slf4j.version>2.0.16</slf4j.version>
@@ -62,7 +64,7 @@
     </dependencies>
 
     <build>
-        <finalName>${project.artifactId}_${project.version}</finalName>
+        <finalName>${project.artifactId}-${release.channel}-${project.version}</finalName>
         <resources>
             <resource>
                 <directory>src/main/resources</directory>
@@ -94,7 +96,7 @@
                 <version>3.5.4</version>
             </plugin>
 
-            <!-- Build a single dual-mode JAR (mjt-box_<version>.jar) excluding compile-only Bukkit stubs -->
+            <!-- Build a single dual-mode JAR (mjt-box-release-<version>.jar) excluding compile-only Bukkit stubs -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-jar-plugin</artifactId>

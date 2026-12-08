@@ -29,27 +29,24 @@ public class ServerMain {
     public static void main(String[] args) {
         MjtPaths.init(new File("."));
 
-        System.out.println("==================================================");
-        System.out.println("        MJT Box - Linux Sandbox & Smart Mux       ");
-        System.out.println("      Multi-Protocol Tunnel & PRoot Runtime       ");
-        System.out.println("==================================================");
+        String releaseLabel = DistroManager.getMjtBoxReleaseLabel();
+        OutputLogger.banner(
+                "MJT Box (" + releaseLabel + ") — Rootless Linux Sandbox & Smart Multiplexer",
+                "Multi-Protocol Tunnel • SSH / SFTP / FTP • PRoot Runtime");
 
-        System.out.println("   Phiên bản hiện tại của MJT Box: " + DistroManager.getMjtBoxVersion());
-        System.out.println("\n==================================================");
+        boolean isNoGui = Arrays.asList(args).contains("nogui");
+        OutputLogger.kv("Chế độ vận hành", isNoGui ? "Standalone (Console / nogui)" : "Standalone (Console)");
+        OutputLogger.kv("Thư mục làm việc", MjtPaths.getBaseDir().getAbsolutePath());
+        OutputLogger.kv("Khởi tạo dữ liệu", MjtPaths.MJT_DIR + "/ | config/");
+        OutputLogger.lightRule();
+
         ConfigManager.loadConfig();
         ServiceConfigManager.ensureConfigLayout();
         NetworkConfig.ensureConfigFile();
         HardwareProber.verifyHostEnvironment();
         File startupFile = StartupScriptManager.ensureStartupFile();
-        System.out.println("[*] Tệp lệnh khởi động: " + startupFile.getPath());
-
-        // Xử lý tham số khởi động (Argument Parsing)
-        boolean isNoGui = Arrays.asList(args).contains("nogui");
-        if (!isNoGui) {
-            // Tương lai: Nếu em tích hợp JFrame/JavaFX, logic rẽ nhánh UI sẽ nằm ở đây.
-            // Hiện tại, dù người dùng có gõ 'nogui' hay không, ta vẫn ép chạy nền Console.
-            System.out.println("[*] Chế độ UI chưa khả dụng. Ép buộc chạy nền Console (nogui).");
-        }
+        OutputLogger.info("Tệp lệnh khởi động: " + startupFile.getPath()
+                + " (" + StartupScriptManager.countExecutableLines() + " dòng lệnh)");
 
         try {
             String[] env = ensureEnvironmentProvisioned(true, null);
@@ -66,14 +63,15 @@ public class ServerMain {
             VirtualNetworkManager networkManager = new VirtualNetworkManager(netConfig, serviceManager);
             networkManager.start();
 
+            printStartupSummary(serviceManager, networkManager, targetRootfs, targetShell);
+
             // ==========================================
-            // CHUYỂN GIAO QUYỀN LỰC CHO TẦNG ENGINE (+ XÁC NHẬN RESTART)
+            // CHUYỂN GIAO CHO TẦNG ENGINE (+ XÁC NHẬN RESTART)
             // ==========================================
             ProotOrchestrator engine = new ProotOrchestrator();
             try {
                 boolean keepRunning = true;
                 while (keepRunning) {
-                    System.out.println("[+] Đang đoạt quyền luồng I/O trực tiếp...\n");
                     engine.bootEnvironment(targetRootfs, targetShell);
 
                     boolean requestedByCmd = StartupScriptManager.consumeRestartMarker();
@@ -106,13 +104,38 @@ public class ServerMain {
         }
     }
 
+    private static void printStartupSummary(ServiceManager serviceManager,
+                                            VirtualNetworkManager networkManager,
+                                            String targetRootfs, String targetShell) {
+        int muxPort = networkManager.getActiveMultiplexerPort();
+        boolean udpActive = networkManager.isMultiplexerUdpActive();
+        String netDesc;
+        if (!networkManager.isStarted()) {
+            netDesc = "Đang tắt (enabled=false trong " + NetworkConfig.CONFIG_FILE + ")";
+        } else if (muxPort > 0) {
+            netDesc = "Smart Multiplexer cổng " + muxPort + (udpActive ? " (TCP + UDP)" : " (TCP)");
+        } else {
+            netDesc = "Hoạt động (Forwarding / Router)";
+        }
+
+        OutputLogger.section("TỔNG QUAN HỆ THỐNG SẴN SÀNG", "READY");
+        OutputLogger.kv("Cổng dồn kênh", netDesc);
+        OutputLogger.kv("Dịch vụ kết nối", String.join(" | ", serviceManager.getStatusSummaries()));
+        OutputLogger.kv("Linux Sandbox", targetRootfs + " (" + targetShell + ")");
+        OutputLogger.kv("Tệp khởi động", StartupScriptManager.STARTUP_FILE
+                + " (" + StartupScriptManager.countExecutableLines() + " dòng lệnh)");
+        OutputLogger.kv("Lệnh nhanh", "'exit' (thoát) | 'mjt-restart' (chạy lại startup)");
+        OutputLogger.heavyRule();
+        OutputLogger.plain("");
+    }
+
     /**
      * Hỏi xác nhận Có/Không trước khi khởi động lại PRoot và chạy lại
      * startup-commands.sh.
      * Không đóng luồng đầu vào để bảo vệ System.in.
      */
     public static boolean askRestartConfirmation(InputStream in, PrintStream out) {
-        out.println("\n==================================================");
+        out.println("\n" + "=".repeat(OutputLogger.UI_WIDTH));
         out.println("[?] Bạn có muốn khởi động lại PRoot để chạy lại '"
                 + StartupScriptManager.STARTUP_FILE + "' không?");
         out.print("    Nhập 'y' / 'co' (Có) hoặc 'n' / 'khong' (Không) [y/N]: ");

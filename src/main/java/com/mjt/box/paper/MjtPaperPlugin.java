@@ -58,8 +58,8 @@ public class MjtPaperPlugin extends JavaPlugin {
         ServiceConfigManager.ensureConfigLayout();
         NetworkConfig.ensureConfigFile();
         StartupScriptManager.ensureStartupFile();
-        OutputLogger.info("MJTBox v" + DistroManager.getMjtBoxVersion()
-                + " đã nạp cấu hình tại: " + MjtPaths.getBaseDir().getAbsolutePath());
+        OutputLogger.info("MJTBox (" + DistroManager.getMjtBoxReleaseLabel()
+                + ") đã nạp cấu hình tại: " + MjtPaths.getBaseDir().getAbsolutePath());
     }
 
     @Override
@@ -75,6 +75,11 @@ public class MjtPaperPlugin extends JavaPlugin {
         NetworkConfig.ensureConfigFile();
         HardwareProber.verifyHostEnvironment();
         StartupScriptManager.ensureStartupFile();
+
+        String releaseLabel = DistroManager.getMjtBoxReleaseLabel();
+        OutputLogger.banner(
+                "MJTBox Plugin (" + releaseLabel + ") — Virtual Network & PRoot Sandbox",
+                "Thư mục dữ liệu: " + MjtPaths.getBaseDir().getAbsolutePath());
 
         PluginCommand mjtCmd = getCommand("mjt");
         if (mjtCmd != null) {
@@ -456,24 +461,25 @@ public class MjtPaperPlugin extends JavaPlugin {
     }
 
     private void sendStatus(CommandSender sender) {
-        String version = getDescription() != null ? getDescription().getVersion() : DistroManager.getMjtBoxVersion();
+        String releaseLabel = DistroManager.getMjtBoxReleaseLabel();
         int muxPort = networkManager != null ? networkManager.getActiveMultiplexerPort() : -1;
         boolean netStarted = networkManager != null && networkManager.isStarted();
         boolean udpActive = networkManager != null && networkManager.isMultiplexerUdpActive();
         boolean prootAlive = orchestrator != null && orchestrator.isAlive();
         int startupLines = StartupScriptManager.countExecutableLines();
 
-        sender.sendMessage("=== MJT Box Plugin v" + version + " ===");
-        sender.sendMessage("- Môi trường: " + HardwareProber.probeHost().describeSummary());
-        sender.sendMessage("- Thư mục dữ liệu: " + MjtPaths.getBaseDir().getPath());
-        sender.sendMessage("- Tệp khởi động: " + StartupScriptManager.getStartupFile().getPath()
-                + " (" + startupLines + " dòng lệnh)");
-        sender.sendMessage("- Mạng ảo MJT: " + (netStarted ? "Đang chạy" : "Tắt")
-                + (muxPort > 0 ? " (Mux TCP:" + muxPort + (udpActive ? " + UDP" : "") + ")" : ""));
+        sender.sendMessage("=== MJTBox Plugin (" + releaseLabel + ") ===");
+        sender.sendMessage(String.format("  Môi trường   : %s", HardwareProber.probeHost().describeSummary()));
+        sender.sendMessage(String.format("  Thư mục gốc  : %s", MjtPaths.getBaseDir().getPath()));
+        sender.sendMessage(String.format("  Startup File : %s (%d dòng lệnh)",
+                StartupScriptManager.getStartupFile().getPath(), startupLines));
+        sender.sendMessage(String.format("  Mạng ảo MJT  : %s%s",
+                netStarted ? "Đang chạy" : "Tắt",
+                muxPort > 0 ? " (SmartMux " + muxPort + (udpActive ? " TCP+UDP" : " TCP") + ")" : ""));
         if (serviceManager != null) {
-            sender.sendMessage("- Dịch vụ tích hợp: " + String.join(" | ", serviceManager.getStatusSummaries()));
+            sender.sendMessage(String.format("  Dịch vụ      : %s", String.join(" | ", serviceManager.getStatusSummaries())));
         }
-        sender.sendMessage("- PRoot Linux: " + (prootAlive ? "Đang chạy (" + activeRootfs + ")" : "Không hoạt động"));
+        sender.sendMessage(String.format("  PRoot Linux  : %s", prootAlive ? "Đang chạy (" + activeRootfs + ")" : "Không hoạt động"));
     }
 
     private void sendRecentLogs(CommandSender sender, int limit) {

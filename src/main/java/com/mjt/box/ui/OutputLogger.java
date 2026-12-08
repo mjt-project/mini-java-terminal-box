@@ -8,10 +8,16 @@ public class OutputLogger {
     // BẢNG MÃ MÀU ANSI (ANSI Escape Codes)
     // ==========================================
     private static final String ANSI_RESET = "\u001B[0m";
+    private static final String ANSI_BOLD = "\u001B[1m";
+    private static final String ANSI_DIM = "\u001B[2m";
     private static final String ANSI_RED = "\u001B[31m";
     private static final String ANSI_GREEN = "\u001B[32m";
     private static final String ANSI_YELLOW = "\u001B[33m";
     private static final String ANSI_CYAN = "\u001B[36m";
+
+    public static final int UI_WIDTH = 66;
+    private static final String HEAVY_RULE = "=".repeat(UI_WIDTH);
+    private static final String LIGHT_RULE = "-".repeat(UI_WIDTH);
 
     private static volatile BiConsumer<String, String> logSink = null;
     private static volatile int lastProgressBucket = -1;
@@ -157,5 +163,98 @@ public class OutputLogger {
         if (currentBytes >= totalBytes) {
             System.out.println();
         }
+    }
+
+    public static void heavyRule() {
+        BiConsumer<String, String> sink = logSink;
+        if (sink != null) {
+            sink.accept("INFO", HEAVY_RULE);
+            return;
+        }
+        System.out.println(ANSI_CYAN + HEAVY_RULE + ANSI_RESET);
+    }
+
+    public static void lightRule() {
+        BiConsumer<String, String> sink = logSink;
+        if (sink != null) {
+            sink.accept("INFO", LIGHT_RULE);
+            return;
+        }
+        System.out.println(ANSI_CYAN + LIGHT_RULE + ANSI_RESET);
+    }
+
+    public static void plain(String message) {
+        BiConsumer<String, String> sink = logSink;
+        if (sink != null) {
+            sink.accept("INFO", message);
+            return;
+        }
+        System.out.println(message);
+    }
+
+    public static void muted(String message) {
+        BiConsumer<String, String> sink = logSink;
+        if (sink != null) {
+            sink.accept("INFO", "[-] " + message);
+            return;
+        }
+        System.out.println(ANSI_DIM + "[-] " + ANSI_RESET + message);
+    }
+
+    public static void banner(String title, String subtitle) {
+        BiConsumer<String, String> sink = logSink;
+        if (sink != null) {
+            sink.accept("INFO", HEAVY_RULE);
+            sink.accept("INFO", "  " + title);
+            if (subtitle != null && !subtitle.isEmpty()) {
+                sink.accept("INFO", "  " + subtitle);
+            }
+            sink.accept("INFO", HEAVY_RULE);
+            return;
+        }
+        System.out.println(ANSI_CYAN + HEAVY_RULE + ANSI_RESET);
+        System.out.println(ANSI_BOLD + ANSI_CYAN + "  " + title + ANSI_RESET);
+        if (subtitle != null && !subtitle.isEmpty()) {
+            System.out.println(ANSI_DIM + "  " + subtitle + ANSI_RESET);
+        }
+        System.out.println(ANSI_CYAN + HEAVY_RULE + ANSI_RESET);
+    }
+
+    public static void section(String title, String rightTag) {
+        String headerLine = formatSectionLine(title, rightTag);
+        BiConsumer<String, String> sink = logSink;
+        if (sink != null) {
+            sink.accept("INFO", LIGHT_RULE);
+            sink.accept("INFO", headerLine);
+            sink.accept("INFO", LIGHT_RULE);
+            return;
+        }
+        System.out.println();
+        System.out.println(ANSI_CYAN + LIGHT_RULE + ANSI_RESET);
+        System.out.println(ANSI_BOLD + ANSI_CYAN + headerLine + ANSI_RESET);
+        System.out.println(ANSI_CYAN + LIGHT_RULE + ANSI_RESET);
+    }
+
+    public static void kv(String key, String value) {
+        String formatted = String.format("  %-18s : %s", key != null ? key : "", value != null ? value : "");
+        BiConsumer<String, String> sink = logSink;
+        if (sink != null) {
+            sink.accept("INFO", formatted);
+            return;
+        }
+        System.out.println(ANSI_CYAN + "  " + String.format("%-18s", key != null ? key : "")
+                + ANSI_RESET + " : " + (value != null ? value : ""));
+    }
+
+    private static String formatSectionLine(String title, String rightTag) {
+        String left = "  " + (title != null ? title : "");
+        if (rightTag == null || rightTag.isEmpty()) {
+            return left;
+        }
+        int pad = UI_WIDTH - left.length() - rightTag.length() - 2;
+        if (pad < 2) {
+            return left + "  " + rightTag;
+        }
+        return left + " ".repeat(pad) + rightTag;
     }
 }
