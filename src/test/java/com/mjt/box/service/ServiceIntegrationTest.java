@@ -552,10 +552,10 @@ class ServiceIntegrationTest {
         // 2. Có thêm hostname tùy chỉnh trong config/service.config -> dùng hostname đó
         Files.deleteIfExists(tempDir.resolve("config/service.conf"));
         Files.writeString(tempDir.resolve("config/service.config"),
-                "ssh-enable=true\nip=127.0.0.1\nhostname=node11.zampto.net\nusername=admin\npassword=Pass123\n",
+                "ssh-enable=true\nip=127.0.0.1\nhostname=mc.example.com\nusername=admin\npassword=Pass123\n",
                 StandardCharsets.UTF_8);
         ServiceConfig namedCfg = ServiceConfigManager.load(ServiceType.SSH);
-        assertEquals("node11.zampto.net", namedCfg.resolvePromptHost());
+        assertEquals("mc.example.com", namedCfg.resolvePromptHost());
 
         ProotOrchestrator.SshProcessSpec spec = ProotOrchestrator.createSshProcessSpec(
                 "host", null, Collections.emptyMap(), true,
@@ -563,12 +563,12 @@ class ServiceIntegrationTest {
         if (win) {
             String winPrompt = spec.processBuilder.environment().get("PROMPT");
             assertNotNull(winPrompt);
-            assertTrue(winPrompt.startsWith("admin@node11.zampto.net:$P$G"),
+            assertTrue(winPrompt.startsWith("admin@mc.example.com:$P$G"),
                     "Unexpected Windows PROMPT: " + winPrompt);
         } else {
             String ps1 = spec.processBuilder.environment().get("PS1");
             assertNotNull(ps1);
-            assertTrue(ps1.startsWith("admin@node11.zampto.net:"),
+            assertTrue(ps1.startsWith("admin@mc.example.com:"),
                     "Unexpected POSIX PS1: " + ps1);
         }
     }

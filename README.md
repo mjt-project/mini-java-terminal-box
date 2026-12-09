@@ -4,13 +4,38 @@
 [![Status](https://img.shields.io/badge/status-active%20development-yellow.svg)](#trạng-thái-phát-triển)
 [![Java](https://img.shields.io/badge/Java-11%2B-orange.svg)](#yêu-cầu-hệ-thống)
 [![Mode](https://img.shields.io/badge/mode-Standalone%20%7C%20Paper%20Plugin-success.svg)](#cài-đặt-và-khởi-chạy)
-[![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-**MJT Box** là nền tảng điều phối hệ thống (Orchestrator) viết bằng Java 11+, đóng gói thành một tệp JAR duy nhất tích hợp sẵn **PRoot Linux Sandbox**, **Smart Multiplexer (HTTP/TCP/UDP/Minecraft)** và bộ dịch vụ **SSH / SFTP / FTP**. Hỗ trợ chạy **độc lập (Standalone)** hoặc nhúng trực tiếp như một **Plugin cho Bukkit / Paper / Spigot / Purpur**.
+**MJT Box** là nền tảng điều phối hệ thống (Orchestrator) viết bằng Java 11+, đóng gói thành một tệp JAR duy nhất tích hợp sẵn **PRoot Linux Sandbox**, **Smart Multiplexer (HTTP/TCP/UDP/Minecraft)** và bộ dịch vụ **SSH / SFTP / FTP**. Hỗ trợ chạy **độc lập (Standalone)** hoặc nhúng trực tiếp như một **Plugin cho Bukkit / Paper / Spigot / Purpur** trên máy chủ tự quản.
+
+> [!CAUTION]
+> **Miễn trừ trách nhiệm & Cảnh báo Điều khoản Hosting (GPLv3):**
+> - **Dễ bị khóa tài khoản (ban) trên Shared Hosting Minecraft:** Nhiều nhà cung cấp hosting Minecraft / bảng điều khiển thuê ngoài **nghiêm cấm** chạy shell Linux tùy ý (PRoot), máy chủ SSH/SFTP/FTP nhúng, web server hoặc dồn kênh đa giao thức trên cổng game. Người dùng **phải tự kiểm tra và tuân thủ Điều khoản Dịch vụ (ToS / AUP)** của nhà cung cấp hạ tầng trước khi sử dụng.
+> - **Phạm vi hợp pháp:** Dự án chỉ dành cho **VPS riêng, máy chủ vật lý tự quản, container/homelab cá nhân hoặc môi trường thử nghiệm thuộc quyền kiểm soát hợp pháp của bạn**. Nghiêm cấm sử dụng để vượt giới hạn hợp đồng, lạm dụng tài nguyên hoặc thực hiện hành vi trái pháp luật tùy theo quy định từng quốc gia.
+> - **Theo Điều 15, 16 và 17 của GNU GPLv3:** Phần mềm được cung cấp nguyên trạng (**"AS IS"**) không có bất kỳ bảo đảm nào; tác giả và cộng tác viên **không chịu trách nhiệm** đối với mọi thiệt hại, mất dữ liệu, việc bị nhà cung cấp dịch vụ đình chỉ/ban tài khoản hay trách nhiệm pháp lý phát sinh do người dùng tự ý triển khai (xem chi tiết tại mục [Miễn trừ trách nhiệm & Mục đích sử dụng](#miễn-trừ-trách-nhiệm--mục-đích-sử-dụng-gplv3)).
 
 > [!WARNING]
 > **Dự án đang trong giai đoạn phát triển tích cực (Early / Active Development).**
 > Phần mềm có thể chưa ổn định trên một số môi trường đặc thù và cấu trúc cấu hình hoặc hành vi tính năng có thể tiếp tục được điều chỉnh giữa các phiên bản. Nếu phát hiện lỗi hoặc sự cố, vui lòng gửi báo cáo chi tiết tại mục [Báo lỗi & Đóng góp](#báo-lỗi--đóng-góp).
+
+---
+
+## Miễn trừ trách nhiệm & Mục đích sử dụng (GPLv3)
+
+**MJT Box** được phát hành theo giấy phép **GNU General Public License v3.0 ([LICENSE](LICENSE))**. Khi tải về, biên dịch hoặc vận hành dự án này, bạn đồng ý với các nguyên tắc sau:
+
+1. **Không bảo hành (GPLv3 — Section 15 — Disclaimer of Warranty):**
+   Phần mềm được cung cấp nguyên trạng (*"AS IS"*), không kèm theo bất kỳ bảo đảm rõ ràng hay ngụ ý nào về tính ổn định, bảo mật, khả năng thương mại hay mức độ phù hợp cho một mục đích cụ thể. Toàn bộ rủi ro về chất lượng và vận hành do người dùng tự chịu.
+2. **Giới hạn trách nhiệm (GPLv3 — Sections 16 & 17 — Limitation of Liability):**
+   Trong mọi trường hợp (trừ khi luật bắt buộc quy định khác), tác giả, chủ sở hữu bản quyền và các cộng tác viên **không chịu trách nhiệm** đối với bất kỳ thiệt hại trực tiếp, gián tiếp, ngẫu nhiên hay hệ quả nào phát sinh từ việc sử dụng hoặc không thể sử dụng phần mềm — bao gồm nhưng không giới hạn ở: mất dữ liệu, gián đoạn máy chủ, bị khóa tài khoản dịch vụ (ban), hoặc tranh chấp với bên thứ ba.
+3. **Tuân thủ Điều khoản Dịch vụ (ToS) của Nhà cung cấp Hosting & Game Panel:**
+   - **Không dùng để lách giới hạn thuê bao:** Chức năng `PRoot`, nhúng `SSH/SFTP/FTP`, `Smart Multiplexer` hay chạy dịch vụ phụ chỉ hợp lệ khi bạn sở hữu hoặc có quyền quản trị hệ thống đối với **VPS, Dedicated Server, Homelab hoặc Docker/NAT Container tự quản**.
+   - **Rủi ro trên Shared Minecraft Hosting:** Rất nhiều nhà cung cấp hosting Minecraft cấm tuyệt đối việc mở tiến trình Linux nền, shell từ xa hoặc nhận kết nối ngoài giao thức Minecraft trên cổng được cấp. Nếu bạn cố tình cài đặt trên hệ thống cấm các hành vi này, tài khoản của bạn có thể bị khóa hoặc chấm dứt hợp đồng ngay lập tức — **tác giả không chịu trách nhiệm và không hỗ trợ vượt qua rào cản bảo mật hay ToS của bất kỳ đơn vị hosting nào**.
+4. **Tuân thủ pháp luật địa phương:**
+   Người dùng phải tự đảm bảo việc vận hành máy chủ, mã hóa kết nối, lưu trữ dữ liệu và chuyển tiếp cổng tuân thủ đầy đủ quy định pháp luật tại quốc gia/khu vực của mình. Nghiêm cấm lợi dụng mã nguồn cho mục đích xâm nhập trái phép, phát tán mã độc, tấn công mạng hoặc dịch vụ trung gian trái phép.
+5. **Khuyến nghị bảo mật khi triển khai:**
+   - Nếu chạy dưới dạng Plugin trên máy chủ công cộng mà **không cần** điều khiển từ xa hoặc shell, hãy đặt `ssh-enable=false`, `sftp-enable=false`, `ftp-enable=false` trong `config/service.conf` và giới hạn `bind_address` về `127.0.0.1` trong `config/network.json`.
+   - Luôn đổi mật khẩu tự sinh mặc định, ưu tiên dùng khóa SSH (`authorized-keys-file`), không chia sẻ tệp `config/service.conf` công khai.
 
 ---
 
@@ -50,7 +75,7 @@ Tệp shaded JAR hoàn chỉnh được xuất tại:
 target/mjt-box-release-0.2.2.jar
 ```
 
-> Có thể đổi tên thành `server.jar` nếu chạy trên panel yêu cầu tên tệp cố định (ví dụ Pterodactyl).
+> Có thể đổi tên thành `server.jar` nếu chạy trên môi trường container tự quản yêu cầu tên tệp cố định.
 
 ### 2. Chạy ở chế độ Standalone
 
@@ -73,7 +98,7 @@ Khi khởi chạy lần đầu, MJT Box hỏi chọn ngôn ngữ (`1. English` /
 
 ### 3. Chế độ Minecraft Paper Plugin
 1. Chép `target/mjt-box-release-0.2.2.jar` vào thư mục `plugins/` và khởi động server.
-2. Thư mục dữ liệu plugin nằm tại `plugins/MJTBox/` (trên PatchBukkit nằm tại `plugins/data/patchbukkit/paper-runtime/plugins/MJTBox/`).
+2. Thư mục dữ liệu plugin nằm tại `plugins/MJTBox/` (hoặc thư mục dữ liệu plugin tương ứng theo cấu hình máy chủ Paper/Spigot của bạn).
 3. Các lệnh quản trị (quyền `mjt.admin`, mặc định OP):
    - `/mjt status` — xem trạng thái mạng ảo, PRoot và đường dẫn `startup-commands.sh`
    - `/mjt setup [ubuntu-22.04|alpine-3.24|debian-bullseye]` — tải và khởi tạo PRoot Linux
@@ -99,7 +124,7 @@ ssh mjt@<ip-hoac-ten-mien> -p <cong-smartplex>
 
 ### Kết nối SFTP (SFTP / FTP)
 
-- **Khuyên dùng SFTP (chạy được trên máy chủ chỉ mở 1 cổng như Pterodactyl / NAT Panel)**:
+- **Khuyên dùng SFTP (phù hợp với VPS/Container tự quản phía sau NAT chỉ mở 1 cổng công khai)**:
   - **Host**: `sftp://<ip-hoac-ten-mien>` *(hoặc chọn **Protocol**: `SFTP - SSH File Transfer Protocol`)*
   - **Port**: cổng SmartPlex (hoặc `sftp-port` nếu tắt định tuyến SmartPlex)
   - **Username / Password**: lấy từ `config/service.conf`
@@ -290,9 +315,12 @@ MJT Box là công cụ điều phối độc lập. Ở chế độ runtime, ph�
 | Thành phần | Giấy phép | Nguồn chính thức |
 |---|---|---|
 | PRoot | GPL-2.0 | https://github.com/proot-me/proot |
+| BusyBox | GPL-2.0 | https://busybox.net/ |
+| Eclipse Temurin JRE | GPL-2.0 (Classpath Exception) | https://adoptium.net/ |
 | Alpine Linux Mini RootFS | MIT | https://alpinelinux.org/downloads/ |
 | Ubuntu 22.04 Base RootFS | Ubuntu / Canonical Licensing | https://ubuntu.com/download/server |
 | Debian Minimal RootFS | Debian Free Software Guidelines (DFSG) | https://www.debian.org/ |
 | Apache MINA SSHD & FtpServer | Apache-2.0 | https://mina.apache.org/ |
+| SLF4J | MIT | https://www.slf4j.org/ |
 
-Mã nguồn của **MJT Box** được phát hành theo giấy phép **Apache License 2.0** — xem chi tiết tại [LICENSE](LICENSE).
+Mã nguồn của **MJT Box** được phát hành theo giấy phép **GNU General Public License v3.0 (GPLv3)** — xem toàn văn tại [LICENSE](LICENSE) và ghi nhận thư viện bên thứ ba tại [NOTICE](NOTICE). Việc phân phối các thư viện `Apache-2.0` và `MIT` bên trong dự án GPLv3 tuân thủ quy định tương thích giấy phép của FSF và kèm đầy đủ thông báo bản quyền gốc.
