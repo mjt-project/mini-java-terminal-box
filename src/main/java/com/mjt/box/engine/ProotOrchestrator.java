@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import com.mjt.box.boot.HardwareProber;
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.boot.HardwareProber.HostProfile;
 import com.mjt.box.config.ConfigManager;
 import com.mjt.box.config.MjtPaths;
@@ -171,7 +172,7 @@ public class ProotOrchestrator {
 
     public void bootEnvironment(String rootfsDir, String shellPath, boolean interactive, Consumer<String> lineListener)
             throws Exception {
-        OutputLogger.info("Đang nạp lõi Engine. Chuẩn bị đoạt quyền I/O...");
+        OutputLogger.info(I18n.t("engine.booting"));
 
         HostProfile profile = HardwareProber.probeHost();
         File rawBaseDir = MjtPaths.getBaseDir();
@@ -183,7 +184,7 @@ public class ProotOrchestrator {
         }
         File prootExe = DistroProvisioner.resolveProotExecutable(true);
         if (!prootExe.exists()) {
-            throw new IOException("Không tìm thấy binary PRoot tại: " + prootExe.getAbsolutePath());
+            throw new IOException(I18n.t("engine.proot_missing", prootExe.getAbsolutePath()));
         }
         if (!prootExe.canExecute()) {
             prootExe.setExecutable(true, false);
@@ -226,7 +227,7 @@ public class ProotOrchestrator {
         Thread hook = new Thread(() -> {
             Process proc = this.prootProcess;
             if (proc != null && proc.isAlive()) {
-                System.out.println("\n[MJT-Engine] Tín hiệu ngắt cấp bách! Đang tiêu diệt tiến trình ngầm...");
+                System.out.println(I18n.t("engine.stopping_bg"));
                 proc.destroyForcibly();
             }
         }, "MJT-PRoot-ShutdownHook");
@@ -252,7 +253,7 @@ public class ProotOrchestrator {
             outputPump.start();
         }
 
-        OutputLogger.success("Đã truy cập thành công! Bàn giao Terminal cho Kernel ảo...\n");
+        OutputLogger.success(I18n.t("engine.ready"));
 
         started.waitFor();
         if (outputPump != null) {
@@ -268,7 +269,7 @@ public class ProotOrchestrator {
             unregisterShutdownHook();
         }
 
-        OutputLogger.info("Phiên làm việc kết thúc. Đã đóng gói và giải phóng vùng nhớ ảo.");
+        OutputLogger.info(I18n.t("engine.closed"));
     }
 
     private static final class ProotLaunchContext {
@@ -666,7 +667,7 @@ public class ProotOrchestrator {
         String[] activeProfile = !"host".equals(mode) ? readHealthyActiveProfile() : null;
 
         if ("proot".equals(mode) && activeProfile == null) {
-            throw new IOException("Chế độ shell-mode=proot nhưng môi trường PRoot Linux chưa sẵn sàng (chỉ chạy trên host Linux đã setup).");
+            throw new IOException(I18n.t("engine.ssh.proot_not_ready"));
         }
 
         if (activeProfile != null) {
@@ -838,7 +839,7 @@ public class ProotOrchestrator {
                 }
             } catch (Exception e) {
                 if ("proot".equals(mode)) {
-                    throw new IOException("Không thể khởi tạo phiên PRoot SSH: " + e.getMessage(), e);
+                    throw new IOException(I18n.t("engine.ssh.launch_err", e.getMessage()), e);
                 }
             }
         }
@@ -1075,9 +1076,10 @@ public class ProotOrchestrator {
                     useLink2Symlink, useSysvIpc, useKillOnExit, candidate);
             if (probeError == null) {
                 if (i > 0) {
-                    OutputLogger.info("Đã tự động chọn hồ sơ PRoot tương thích (Seccomp="
-                            + (!candidate.disableSeccomp ? "ON" : "OFF")
-                            + ", binds=" + candidate.bindPaths.size() + ").");
+                    OutputLogger.info(I18n.t("engine.seccomp.selected",
+                            !candidate.disableSeccomp ? "ON" : "OFF",
+                            candidate.bindPaths.size(),
+                            useKillOnExit));
                 }
                 return candidate;
             }
@@ -1086,10 +1088,9 @@ public class ProotOrchestrator {
             }
         }
 
-        OutputLogger.warning("Kiểm tra khởi chạy nhanh PRoot trả về lỗi (" + lastFailure.toString().trim()
-                + "). Tiếp tục chạy với cấu hình dự phòng...");
+        OutputLogger.warning(I18n.t("engine.proot.probe_fail", lastFailure.toString().trim()));
         if (profile.isBaseDirNoExec()) {
-            OutputLogger.warning("Gợi ý Termux: chuyển file JAR khỏi /sdcard sang thư mục Home (~/) của Termux nếu gặp Permission denied.");
+            OutputLogger.warning(I18n.t("engine.proot.termux_hint"));
         }
         return candidates.get(0);
     }
@@ -1199,14 +1200,14 @@ public class ProotOrchestrator {
         if (hasStartupScript || !startupCmd.isEmpty()) {
             StringBuilder script = new StringBuilder();
             if (hasStartupScript) {
-                OutputLogger.info("Đang chạy tệp lệnh khởi động: " + StartupScriptManager.STARTUP_FILE
-                        + " (" + StartupScriptManager.countExecutableLines() + " dòng lệnh)");
+                OutputLogger.info(I18n.t("engine.startup.running",
+                        StartupScriptManager.STARTUP_FILE, StartupScriptManager.countExecutableLines()));
                 script.append("[ -f /workspace/").append(StartupScriptManager.STARTUP_FILE)
                         .append(" ] && ").append(shellPath).append(" /workspace/")
                         .append(StartupScriptManager.STARTUP_FILE).append("; ");
             }
             if (!startupCmd.isEmpty()) {
-                OutputLogger.info("Kích hoạt lệnh khởi động tự động (Entrypoint): " + startupCmd);
+                OutputLogger.info(I18n.t("engine.startup.entrypoint", startupCmd));
                 script.append(startupCmd);
                 if (hasStartupScript) {
                     script.append("; exec ").append(shellPath);
@@ -1290,7 +1291,7 @@ public class ProotOrchestrator {
                     Files.writeString(aptOptimize.toPath(),
                             "APT::Install-Recommends \"false\";\nAPT::Install-Suggests \"false\";\n");
                 } catch (Exception e) {
-                    OutputLogger.warning("Không thể ghi cấu hình tối ưu APT.");
+                    OutputLogger.warning(I18n.t("engine.apt.write_warn"));
                 }
             }
         }
@@ -1323,7 +1324,7 @@ public class ProotOrchestrator {
                     }
                 }
             } catch (Exception e) {
-                OutputLogger.warning("Không thể áp dụng bản vá tự động cho Alpine musl dynamic loader.");
+                OutputLogger.warning(I18n.t("engine.alpine.patch_warn"));
             }
         }
     }

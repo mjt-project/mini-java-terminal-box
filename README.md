@@ -1,6 +1,6 @@
 # MJT Box
 
-[![Version](https://img.shields.io/badge/version-0.2.1-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-release%20v0.2.2-blue.svg)](CHANGELOG.md)
 [![Status](https://img.shields.io/badge/status-active%20development-yellow.svg)](#trạng-thái-phát-triển)
 [![Java](https://img.shields.io/badge/Java-11%2B-orange.svg)](#yêu-cầu-hệ-thống)
 [![Mode](https://img.shields.io/badge/mode-Standalone%20%7C%20Paper%20Plugin-success.svg)](#cài-đặt-và-khởi-chạy)
@@ -47,7 +47,7 @@ mvn clean test package
 Tệp shaded JAR hoàn chỉnh được xuất tại:
 
 ```text
-target/mjt-box_0.2.1.jar
+target/mjt-box-release-0.2.2.jar
 ```
 
 > Có thể đổi tên thành `server.jar` nếu chạy trên panel yêu cầu tên tệp cố định (ví dụ Pterodactyl).
@@ -64,20 +64,22 @@ chmod +x start.sh
 **Hoặc chạy trực tiếp bằng Java:**
 
 ```bash
-java -jar target/mjt-box_0.2.1.jar nogui
+java -jar target/mjt-box-release-0.2.2.jar nogui
 ```
 
-Khi khởi chạy lần đầu, MJT Box tự sinh `mjt.conf`, `startup-commands.sh`, thư mục `config/` (`service.conf`, `network.json`) và thư mục runtime `.mjt-box/`.
+> Tùy chọn bỏ qua menu chọn ngôn ngữ khi khởi động: thêm `--lang=en` hoặc `--lang=vi` (hoặc đặt `language=en|vi` trong `mjt.conf`).
+
+Khi khởi chạy lần đầu, MJT Box hỏi chọn ngôn ngữ (`1. English` / `2. Tiếng Việt`), tự sinh `mjt.conf`, `startup-commands.sh`, thư mục `config/` (`service.conf`, `network.json`, `lang/en.properties`, `lang/vi.properties`) và thư mục runtime `.mjt-box/`.
 
 ### 3. Chế độ Minecraft Paper Plugin
-1. Chép `target/mjt-box_0.2.1.jar` vào thư mục `plugins/` và khởi động server.
+1. Chép `target/mjt-box-release-0.2.2.jar` vào thư mục `plugins/` và khởi động server.
 2. Thư mục dữ liệu plugin nằm tại `plugins/MJTBox/` (trên PatchBukkit nằm tại `plugins/data/patchbukkit/paper-runtime/plugins/MJTBox/`).
 3. Các lệnh quản trị (quyền `mjt.admin`, mặc định OP):
    - `/mjt status` — xem trạng thái mạng ảo, PRoot và đường dẫn `startup-commands.sh`
    - `/mjt setup [ubuntu-22.04|alpine-3.24|debian-bullseye]` — tải và khởi tạo PRoot Linux
    - `/mjt exec <lệnh>` / `/mjt log [số dòng]` — chạy lệnh shell và xem log PRoot
    - `/mjt restart` → `/mjt confirm` hoặc `/mjt cancel` — xác nhận Có/Không trước khi khởi động lại PRoot
-   - `/mjt reload` / `/mjt stop-os` — nạp lại cấu hình / dừng container PRoot
+   - `/mjt reload` / `/mjt lang <en|vi>` / `/mjt stop-os` — nạp lại cấu hình / đổi ngôn ngữ hiển thị / dừng container PRoot
 
 ---
 
@@ -130,6 +132,7 @@ Tất cả tệp cấu hình đều được tự động tạo khi khởi chạ
 
 | Khóa cấu hình | Mặc định | Mô tả |
 |---|---|---|
+| `language` | `ask` | Ngôn ngữ giao diện (`ask` = hỏi `1. English` / `2. Tiếng Việt` khi khởi động, `en`, `vi`) |
 | `auto-boot-os` | *(trống)* | ID distro tự khởi chạy không qua menu (`alpine-3.24`, `ubuntu-22.04`, `debian-bullseye`) |
 | `debian-frontend-noninteractive` | `true` | Chạy `apt` ở chế độ không tương tác cho Ubuntu/Debian |
 | `force-architecture` | `auto` | Ghi đè kiến trúc CPU (`auto`, `x86_64`, `aarch64`, `armv7`, `armhf`, `x86`) |
@@ -222,6 +225,9 @@ Khi chạy MJT Box, các tệp hệ thống và runtime được tổ chức g�
 ├── config/
 │   ├── service.conf              # Cấu hình SSH / SFTP / FTP thống nhất
 │   ├── network.json              # Cấu hình Smart Multiplexer & TCP/UDP mapping
+│   ├── lang/                     # Thư mục bản dịch (có thể tùy chỉnh trực tiếp)
+│   │   ├── en.properties         # Gói ngôn ngữ Tiếng Anh (UTF-8)
+│   │   └── vi.properties         # Gói ngôn ngữ Tiếng Việt (UTF-8)
 │   └── .keys/ssh_host_key.ser    # Khóa SSH Host Key được lưu cố định
 └── .mjt-box/                     # Toàn bộ runtime & trạng thái MJT Box
     ├── profile                   # Ghi nhận distro & shell đang kích hoạt
@@ -248,6 +254,7 @@ Quyền yêu cầu: `mjt.admin` (mặc định `OP`).
 | `/mjt log [số_dòng]` | Xem các dòng log gần nhất từ PRoot |
 | `/mjt restart` | Yêu cầu khởi động lại PRoot (xác nhận bằng `/mjt confirm` hoặc `/mjt cancel`) |
 | `/mjt reload` | Nạp lại cấu hình `mjt.conf`, `startup-commands.sh`, `config/service.conf`, `config/network.json` |
+| `/mjt lang <en\|vi>` | Chuyển đổi ngôn ngữ hiển thị giữa Tiếng Anh (`en`) và Tiếng Việt (`vi`) |
 | `/mjt stop-os` | Dừng tiến trình PRoot Linux đang chạy |
 
 ---
@@ -256,7 +263,7 @@ Quyền yêu cầu: `mjt.admin` (mặc định `OP`).
 
 Nếu gặp lỗi trong quá trình cài đặt, vận hành hoặc muốn đóng góp ý tưởng cải thiện dự án, vui lòng mở một báo cáo tại **[GitHub Issues](https://github.com/mjt-project/mjt-box/issues)** và cung cấp đầy đủ thông tin sau để được hỗ trợ nhanh nhất:
 
-1. **Phiên bản & Chế độ chạy**: Phiên bản MJT Box đang dùng (vd: `v0.2.1`) và chế độ `Standalone` hay `Paper/Spigot Plugin`.
+1. **Phiên bản & Chế độ chạy**: Phiên bản MJT Box đang dùng (vd: `release v0.2.2`) và chế độ `Standalone` hay `Paper/Spigot Plugin`.
 2. **Thông tin môi trường**: Hệ điều hành máy chủ (Linux, Docker/Panel, Termux, WSL, Windows), kiến trúc CPU (`x86_64`, `aarch64`...), distro PRoot đang chạy và phiên bản Java (`java -version`).
 3. **Các bước tái hiện lỗi**: Câu lệnh đã nhập, đường dẫn URL đã truy cập hoặc thao tác cụ thể gây ra lỗi.
 4. **Nhật ký lỗi (Logs)**: Toàn bộ thông báo lỗi / stack trace trên console, kết quả `/mjt status` hoặc `/mjt log` (nếu có).

@@ -1,6 +1,7 @@
 package com.mjt.box.registry;
 
 import com.mjt.box.boot.HardwareProber;
+import com.mjt.box.i18n.I18n;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -27,7 +28,7 @@ public class DistroManager {
     public static List<DistroManifest> getAvailableDistros() throws Exception {
         InputStream is = DistroManager.class.getResourceAsStream("/distro-registry.json");
         if (is == null) {
-            throw new RuntimeException("Lỗi: Không tìm thấy tệp distro-registry.json trong resources.");
+            throw new RuntimeException(I18n.t("distro.registry.missing"));
         }
 
         String jsonContent = new String(is.readAllBytes(), StandardCharsets.UTF_8);
@@ -61,7 +62,7 @@ public class DistroManager {
         }
 
         if (distros.isEmpty()) {
-            throw new RuntimeException("Không tìm thấy hệ điều hành nào hỗ trợ kiến trúc CPU '" + cpuArch + "'.");
+            throw new RuntimeException(I18n.t("distro.registry.none", cpuArch));
         }
         return distros;
     }
@@ -112,6 +113,28 @@ public class DistroManager {
         } catch (Exception e) {
             // Nuốt lỗi nếu không đọc được file
         }
-        return "0.1.0"; // mjt-box fallback version
+        return "0.2.2"; // mjt-box fallback version
+    }
+
+    /**
+     * Truy xuất nhãn phát hành đầy đủ (vd: "release v0.2.2") từ app.properties.
+     */
+    public static String getMjtBoxReleaseLabel() {
+        try (java.io.InputStream is = DistroManager.class.getResourceAsStream("/app.properties")) {
+            if (is != null) {
+                java.util.Properties props = new java.util.Properties();
+                props.load(is);
+                String label = props.getProperty("release.label");
+                if (label != null && !label.trim().isEmpty()) {
+                    return label.trim();
+                }
+                String ver = props.getProperty("version");
+                if (ver != null && !ver.trim().isEmpty()) {
+                    return "release v" + ver.trim();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return "release v" + getMjtBoxVersion();
     }
 }

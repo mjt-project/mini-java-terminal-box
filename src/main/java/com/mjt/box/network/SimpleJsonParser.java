@@ -1,5 +1,7 @@
 package com.mjt.box.network;
 
+import com.mjt.box.i18n.I18n;
+
 import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -83,7 +85,7 @@ public class SimpleJsonParser {
         if (c == '-' || (c >= '0' && c <= '9')) return parseNumber();
         // Cho phép từ khóa không có ngoặc kép (vd: "listen_port": auto)
         if (Character.isLetter(c)) return parseBareWord();
-        throw new IllegalArgumentException("JSON không hợp lệ tại vị trí " + pos + ": '" + c + "'");
+        throw new IllegalArgumentException(I18n.t("json.invalid", pos, c));
     }
 
     private Map<String, Object> parseMap() {

@@ -2,6 +2,7 @@ package com.mjt.box.service;
 
 import com.mjt.box.config.MjtPaths;
 import com.mjt.box.engine.ProotOrchestrator;
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.ui.OutputLogger;
 import org.apache.sshd.common.AttributeRepository.AttributeKey;
 import org.apache.sshd.common.channel.ChannelOutputStream;
@@ -72,7 +73,7 @@ public class EmbeddedSshSftpServer {
     public EmbeddedSshSftpServer(ServiceConfig sshConfig, ServiceConfig sftpConfig,
                                  Path hostKeyPath, Set<Integer> excludedPorts) {
         if (sshConfig == null && sftpConfig == null) {
-            throw new IllegalArgumentException("Phải cung cấp ít nhất một cấu hình SSH hoặc SFTP.");
+            throw new IllegalArgumentException(I18n.t("ssh.require_one"));
         }
         this.sshConfig = sshConfig;
         this.sftpConfig = sftpConfig;
@@ -103,10 +104,9 @@ public class EmbeddedSshSftpServer {
                 this.running = true;
 
                 if (primary.isPortAuto() && this.actualBoundPort != primary.getType().getStandardPort()) {
-                    OutputLogger.info(String.format(
-                            "Dịch vụ [%s]: Cổng tiêu chuẩn %d không khả dụng (%s) → tự động chuyển sang %s:%d",
+                    OutputLogger.info(I18n.t("ssh.port_fallback",
                             describeRole(), primary.getType().getStandardPort(),
-                            lastError != null ? simplifyIoError(lastError) : "đang bận",
+                            lastError != null ? simplifyIoError(lastError) : I18n.t("ssh.port_busy"),
                             actualBoundIp, actualBoundPort));
                 }
                 return;
@@ -114,8 +114,8 @@ public class EmbeddedSshSftpServer {
                 lastError = e;
                 stopServerQuietly(server);
                 if (!primary.isPortAuto()) {
-                    throw new IOException("Không thể mở " + describeRole() + " tại "
-                            + bindIp + ":" + portToBind + ": " + e.getMessage(), e);
+                    throw new IOException(I18n.t("ssh.bind_err",
+                            describeRole(), bindIp, portToBind, e.getMessage()), e);
                 }
                 if (!warnedFallback && candidatePort == primary.getType().getStandardPort()) {
                     warnedFallback = true;
@@ -123,9 +123,8 @@ public class EmbeddedSshSftpServer {
             }
         }
 
-        throw new IOException("Không thể khởi động máy chủ " + describeRole()
-                + " trên " + bindIp + " (đã thử các cổng: " + candidates + "): "
-                + (lastError != null ? lastError.getMessage() : "unknown"), lastError);
+        throw new IOException(I18n.t("ssh.start_fail", describeRole(), bindIp, candidates,
+                lastError != null ? lastError.getMessage() : "unknown"), lastError);
     }
 
     public void stop() {
@@ -195,7 +194,7 @@ public class EmbeddedSshSftpServer {
             @Override
             public void sessionEvent(Session session, Event event) {
                 if (event == Event.Authenticated) {
-                    OutputLogger.info(String.format("[%s] Tài khoản '%s' đã đăng nhập từ %s",
+                    OutputLogger.info(I18n.t("ssh.login",
                             describeRole(), session.getUsername(), session.getRemoteAddress()));
                 }
             }
@@ -206,10 +205,10 @@ public class EmbeddedSshSftpServer {
 
     private void configureAuthentication(SshServer server) {
         if (sshConfig != null && !sshConfig.hasValidPasswordCredentials()) {
-            OutputLogger.warning("Cấu hình SSH đang để trống username hoặc password; đăng nhập mật khẩu cho SSH sẽ bị chặn.");
+            OutputLogger.warning(I18n.t("ssh.empty_creds_ssh"));
         }
         if (sftpConfig != null && !sftpConfig.hasValidPasswordCredentials()) {
-            OutputLogger.warning("Cấu hình SFTP đang để trống username hoặc password; đăng nhập mật khẩu cho SFTP sẽ bị chặn.");
+            OutputLogger.warning(I18n.t("ssh.empty_creds_sftp"));
         }
 
         server.setPasswordAuthenticator((username, password, session) -> {
@@ -248,10 +247,8 @@ public class EmbeddedSshSftpServer {
             server.setShellFactory(channel -> new MjtProcessCommand(sshConfig, null));
             server.setCommandFactory((channel, command) -> new MjtProcessCommand(sshConfig, command));
         } else {
-            server.setShellFactory(channel -> new RejectSshCommand(
-                    "Dịch vụ trên cổng này chỉ bật SFTP (SSH Shell hiện đang tắt).\r\n"));
-            server.setCommandFactory((channel, command) -> new RejectSshCommand(
-                    "Dịch vụ trên cổng này chỉ bật SFTP (SSH Exec hiện đang tắt).\r\n"));
+            server.setShellFactory(channel -> new RejectSshCommand(I18n.t("ssh.sftp_only_shell")));
+            server.setCommandFactory((channel, command) -> new RejectSshCommand(I18n.t("ssh.sftp_only_exec")));
         }
     }
 
@@ -267,7 +264,7 @@ public class EmbeddedSshSftpServer {
             @Override
             public void initialized(ServerSession session, int version) throws IOException {
                 if (!Boolean.TRUE.equals(session.getAttribute(ATTR_ALLOW_SFTP))) {
-                    throw new AccessDeniedException("Tài khoản này không được cấp quyền SFTP.");
+                    throw new AccessDeniedException(I18n.t("ssh.sftp_denied"));
                 }
             }
 
@@ -279,7 +276,7 @@ public class EmbeddedSshSftpServer {
                 if (localHandle instanceof FileHandle) {
                     Set<StandardOpenOption> opts = ((FileHandle) localHandle).getOpenOptions();
                     if (isWriteOptionSet(opts)) {
-                        throw new AccessDeniedException("SFTP đang ở chế độ chỉ đọc (read-only=true).");
+                        throw new AccessDeniedException(I18n.t("ssh.sftp_readonly"));
                     }
                 }
             }
@@ -318,7 +315,7 @@ public class EmbeddedSshSftpServer {
 
             private void rejectIfReadOnly() throws AccessDeniedException {
                 if (sftpConfig.isReadOnly()) {
-                    throw new AccessDeniedException("SFTP đang ở chế độ chỉ đọc (read-only=true).");
+                    throw new AccessDeniedException(I18n.t("ssh.sftp_readonly"));
                 }
             }
         });
@@ -355,7 +352,7 @@ public class EmbeddedSshSftpServer {
         }
         Path authPath = com.mjt.box.config.MjtPaths.resolve(cfg.getAuthorizedKeysFile()).toPath();
         if (!Files.isRegularFile(authPath)) {
-            OutputLogger.warning("Không tìm thấy file authorized-keys-file: " + authPath);
+            OutputLogger.warning(I18n.t("ssh.auth_keys_missing", authPath));
             return null;
         }
         return new AuthorizedKeysAuthenticator(authPath);
@@ -484,7 +481,7 @@ public class EmbeddedSshSftpServer {
             if (!Boolean.TRUE.equals(session.getAttribute(ATTR_ALLOW_SSH))) {
                 OutputStream target = err != null ? err : out;
                 if (target != null) {
-                    target.write("Tài khoản này chỉ được cấp quyền SFTP, không có quyền mở SSH Shell.\r\n"
+                    target.write(I18n.t("ssh.shell_denied")
                             .getBytes(StandardCharsets.UTF_8));
                     target.flush();
                 }
@@ -610,7 +607,7 @@ public class EmbeddedSshSftpServer {
                 try {
                     OutputStream target = err != null ? err : out;
                     if (target != null) {
-                        String msg = "[MJT-SSH] Lỗi thực thi: " + e.getMessage() + (ptyRequested ? "\r\n" : "\n");
+                        String msg = I18n.t("ssh.exec_err", e.getMessage()) + (ptyRequested ? "\r\n" : "\n");
                         synchronized (outLock) {
                             target.write(msg.getBytes(StandardCharsets.UTF_8));
                             target.flush();
@@ -658,12 +655,12 @@ public class EmbeddedSshSftpServer {
             String[] active = ProotOrchestrator.readHealthyActiveProfile();
             boolean usingProot = active != null && !"host".equals(sshConfig.getShellMode());
             String envDesc = usingProot
-                    ? "Linux PRoot (" + new java.io.File(active[0]).getName() + ")"
-                    : "Host Shell (" + System.getProperty("os.name") + ")";
+                    ? I18n.t("ssh.env.proot", new java.io.File(active[0]).getName())
+                    : I18n.t("ssh.env.host", System.getProperty("os.name"));
             String ptyStatus = spec.realPty
                     ? " | PTY: " + spec.ptyMethod
-                    : (isWindowsHost() ? " | Pipe" : " | Pipe-Fallback — Ctrl+C để ngắt lệnh");
-            return "MJT Box SSH [" + envDesc + ptyStatus + "] — nhập 'exit' để thoát.\r\n";
+                    : (isWindowsHost() ? " | Pipe" : I18n.t("ssh.pty.pipe_fallback"));
+            return I18n.t("ssh.banner", envDesc + ptyStatus);
         }
 
         private void pumpOutput(InputStream src, boolean crlf) {

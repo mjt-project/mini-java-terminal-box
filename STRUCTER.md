@@ -1,10 +1,10 @@
 # Kiến trúc mã nguồn (Project Structure)
 
-Tài liệu mô tả cấu trúc mã nguồn Java và các thành phần chính trong **MJT Box (`v0.2.1`)**.
+Tài liệu mô tả cấu trúc mã nguồn Java và các thành phần chính trong **MJT Box (`release v0.2.2`)**.
 
 ```text
 mjt-box/
-├── pom.xml                                  # Cấu hình Maven build & Shade Plugin (xuất target/mjt-box_<version>.jar)
+├── pom.xml                                  # Cấu hình Maven build & Shade Plugin (xuất target/mjt-box-release-<version>.jar)
 ├── start.sh                                 # Trình khởi chạy Linux Standalone (tự kiểm tra/cài JRE vào .mjt-box/jre/)
 ├── README.md                                # Tài liệu hướng dẫn sử dụng chính
 ├── CHANGELOG.md                             # Nhật ký thay đổi theo phiên bản
@@ -15,6 +15,9 @@ mjt-box/
     │   ├── resources/
     │   │   ├── app.properties               # Thông tin phiên bản đồng bộ từ Maven
     │   │   ├── distro-registry.json         # Danh sách distro Linux & URL tải theo từng kiến trúc CPU
+    │   │   ├── lang/                        # Gói bản dịch song ngữ đi kèm JAR (UTF-8)
+    │   │   │   ├── en.properties            # Bản dịch Tiếng Anh mặc định
+    │   │   │   └── vi.properties            # Bản dịch Tiếng Việt mặc định
     │   │   └── plugin.yml                   # Khai báo entrypoint & lệnh /mjt cho Bukkit/Spigot/Paper/Purpur
     │   └── java/
     │       ├── org/bukkit/                  # Stub compile-only cho API Bukkit/Paper (được loại khỏi JAR khi đóng gói)
@@ -27,6 +30,8 @@ mjt-box/
     │           │   └── MjtPaperPlugin.java  # Entrypoint Minecraft Plugin, quản lý /mjt & né đụng cổng server-port
     │           ├── boot/
     │           │   └── HardwareProber.java  # Nhận diện OS host, kiến trúc CPU, Termux/Docker/WSL & khả năng ELF
+    │           ├── i18n/
+    │           │   └── I18n.java            # Quản lý đa ngôn ngữ (EN/VI), đọc gói chuẩn & ghi đè từ config/lang/
     │           ├── config/
     │           │   ├── ConfigManager.java   # Quản lý mjt.conf
     │           │   ├── MjtPaths.java        # Chuẩn hóa thư mục gốc, .mjt-box/, .mjt-box/roots/ & di chuyển cấu hình cũ
@@ -63,7 +68,7 @@ mjt-box/
     │           │       └── NetherNetHelper.java # Xử lý SDP ICE & relay UDP cho Minecraft Bedrock
     │           └── ui/
     │               ├── ConsoleColors.java   # Hằng số mã màu ANSI
-    │               ├── ConsoleMenu.java   # Menu chọn distro trên console Standalone
+    │               ├── ConsoleMenu.java     # Menu chọn ngôn ngữ (EN/VI) & distro trên console Standalone
     │               └── OutputLogger.java    # Chuẩn hóa log console & Web Panel
     └── test/
         └── java/com/mjt/box/service/

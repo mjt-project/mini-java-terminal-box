@@ -1,69 +1,124 @@
 package com.mjt.box.ui;
 
+import com.mjt.box.boot.HardwareProber;
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.registry.DistroManager;
 import com.mjt.box.registry.DistroManifest;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.Scanner;
 
 public class ConsoleMenu {
 
     /**
-     * Hiển thị danh sách hệ điều hành và ép buộc người dùng chọn đúng
+     * Prompts the user on startup to select English or Vietnamese without closing System.in
+     * or over-buffering bytes from stdin.
+     */
+    public static String selectLanguage() {
+        return selectLanguage(System.in, System.out);
+    }
+
+    public static String selectLanguage(InputStream in, PrintStream out) {
+        out.println("==================================================================");
+        out.println("  Please select a language / Vui lòng chọn ngôn ngữ");
+        out.println("==================================================================");
+        out.println("  1. English");
+        out.println("  2. Tiếng Việt");
+        out.println("------------------------------------------------------------------");
+
+        while (true) {
+            out.print("Select / Chọn (1-2): ");
+            out.flush();
+            String input = readLineUnbuffered(in);
+            if (input == null) {
+                return I18n.LANG_EN;
+            }
+            String normalized = I18n.normalizeLocale(input);
+            if (normalized != null) {
+                return normalized;
+            }
+            out.println("[-] Invalid choice / Lựa chọn không hợp lệ. Please enter 1 or 2 / Nhập 1 hoặc 2.");
+        }
+    }
+
+    /**
+     * Hiển thị danh sách hệ điều hành và ép buộc người dùng chọn đúng.
      * @return ID của hệ điều hành được chọn (VD: "ubuntu-22.04")
      */
     public static String showAndSelect() {
-        // [TỬ HUYỆT KỸ THUẬT]: KHÔNG ĐƯỢC đóng Scanner (scanner.close())
-        // Nếu đóng, luồng System.in sẽ bị hủy vĩnh viễn, Tầng Engine phía sau sẽ bị liệt bàn phím.
-        Scanner scanner = new Scanner(System.in);
         List<DistroManifest> distros;
 
         try {
-            // Yêu cầu Tầng Registry nạp dữ liệu từ tệp JSON
             distros = DistroManager.getAvailableDistros();
         } catch (Exception e) {
-            System.err.println("[-] Lỗi đọc Sổ cái Hệ điều hành: " + e.getMessage());
-            System.err.println("[-] Hệ thống buộc phải dừng.");
+            System.err.println("[-] " + I18n.t("menu.distro.read_err", e.getMessage()));
+            System.err.println("[-] " + I18n.t("menu.halt"));
             System.exit(1);
-            return null; // Unreachable
+            return null;
         }
 
         if (distros == null || distros.isEmpty()) {
-            System.err.println("[-] Không tìm thấy hệ điều hành nào hỗ trợ kiến trúc CPU của bạn.");
+            System.err.println("[-] " + I18n.t("menu.distro.empty"));
             System.exit(1);
         }
-        System.out.println("==================================================");
-        // Vẽ giao diện Menu
-        System.out.println("\n==================================================");
-        System.out.println("   DANH SÁCH HỆ ĐIỀU HÀNH HỖ TRỢ (DỰA TRÊN CPU)   ");
-        System.out.println("==================================================");
+
+        OutputLogger.section(I18n.t("menu.distro.section"), HardwareProber.getSystemArchitecture());
 
         for (int i = 0; i < distros.size(); i++) {
-            System.out.printf("  [%d] %s%n", i + 1, distros.get(i).getDisplayName());
+            OutputLogger.plain(String.format("  [%d] %s", i + 1, distros.get(i).getDisplayName()));
         }
-        System.out.println("==================================================");
+        OutputLogger.lightRule();
 
-        // Vòng lặp Vô tận (Infinite Loop) chống người dùng nhập sai
-        int choice = -1;
+        int choice;
         while (true) {
-            System.out.print("\nVui lòng chọn hệ điều hành (1-" + distros.size() + "): ");
-            String input = scanner.nextLine().trim();
-
+            System.out.print(I18n.t("menu.distro.prompt", distros.size()));
+            System.out.flush();
+            String raw = readLineUnbuffered(System.in);
+            if (raw == null) {
+                choice = 1;
+                break;
+            }
+            String input = raw.trim();
             try {
                 choice = Integer.parseInt(input);
                 if (choice >= 1 && choice <= distros.size()) {
-                    break; // Thoát vòng lặp nếu nhập số hợp lệ
+                    break;
                 } else {
-                    System.out.println("[-] Lựa chọn nằm ngoài danh sách. Vui lòng nhập số từ 1 đến " + distros.size());
+                    System.out.println(I18n.t("menu.distro.out_of_range", distros.size()));
                 }
             } catch (NumberFormatException e) {
-                System.out.println("[-] Sai định dạng. Vui lòng chỉ nhập các chữ số (VD: 1, 2).");
+                System.out.println(I18n.t("menu.distro.nan"));
             }
         }
 
         DistroManifest selectedDistro = distros.get(choice - 1);
-        System.out.println("\n[*] Bạn đã chọn khởi tạo: " + selectedDistro.getDisplayName());
-        
+        System.out.println(I18n.t("menu.distro.selected", selectedDistro.getDisplayName()));
+
         return selectedDistro.getId();
+    }
+
+    private static String readLineUnbuffered(InputStream in) {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(32);
+        try {
+            int b;
+            while ((b = in.read()) != -1) {
+                if (b == '\n') {
+                    break;
+                }
+                if (b != '\r') {
+                    baos.write(b);
+                }
+            }
+            if (b == -1 && baos.size() == 0) {
+                return null;
+            }
+            return baos.toString(StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return null;
+        }
     }
 }

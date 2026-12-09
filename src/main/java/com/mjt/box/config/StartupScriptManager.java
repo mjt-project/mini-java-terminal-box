@@ -1,5 +1,6 @@
 package com.mjt.box.config;
 
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.ui.OutputLogger;
 
 import java.io.File;
@@ -38,30 +39,13 @@ public class StartupScriptManager {
             parent.mkdirs();
         }
         if (!scriptFile.exists()) {
-            String template =
-                    "#!/bin/sh\n"
-                    + "# =====================================================================\n"
-                    + "# MJT BOX - STARTUP COMMANDS (Chạy tự động bên trong PRoot Linux)\n"
-                    + "# =====================================================================\n"
-                    + "# Các câu lệnh bạn viết dưới đây sẽ chạy tự động mỗi khi PRoot khởi động\n"
-                    + "# (hỗ trợ cả chế độ Standalone và Minecraft Paper Plugin), sau đó vẫn giữ\n"
-                    + "# nguyên phiên shell Linux hoạt động.\n"
-                    + "#\n"
-                    + "# Yêu cầu khởi động lại để chạy lại file này (luôn hỏi xác nhận Có/Không):\n"
-                    + "#   - Trong container Linux: gõ lệnh  mjt-restart\n"
-                    + "#   - Trên console/chat Paper: gõ lệnh  /mjt restart  ->  /mjt confirm\n"
-                    + "#\n"
-                    + "# Ví dụ câu lệnh:\n"
-                    + "#   echo \"[MJT-Startup] Hệ thống Linux đã khởi động!\"\n"
-                    + "#   cd /workspace && ls -la\n"
-                    + "#   # python3 -m http.server 8081 &\n"
-                    + "# =====================================================================\n\n";
+            String template = I18n.t("startup.template");
             try {
                 Files.writeString(scriptFile.toPath(), template, StandardCharsets.UTF_8);
                 scriptFile.setExecutable(true, false);
-                OutputLogger.success("Đã tạo tệp lệnh khởi động mẫu: " + scriptFile.getPath());
+                OutputLogger.success(I18n.t("startup.created", scriptFile.getPath()));
             } catch (IOException e) {
-                OutputLogger.error("Không thể tạo " + STARTUP_FILE + ": " + e.getMessage());
+                OutputLogger.error(I18n.t("startup.create_err", STARTUP_FILE, e.getMessage()));
             }
         }
         return scriptFile;
@@ -81,7 +65,7 @@ public class StartupScriptManager {
             scriptFile.setExecutable(true, false);
             return normalized;
         } catch (IOException e) {
-            OutputLogger.warning("Không thể đọc " + STARTUP_FILE + ": " + e.getMessage());
+            OutputLogger.warning(I18n.t("startup.read_err", STARTUP_FILE, e.getMessage()));
             return "";
         }
     }

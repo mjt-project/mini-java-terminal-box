@@ -1,5 +1,6 @@
 package com.mjt.box.network;
 
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.ui.OutputLogger;
 
 import java.io.IOException;
@@ -97,8 +98,7 @@ public class MinecraftRouter {
         if (enableTcp) {
             for (int port : portsToTry) {
                 if (muxTcpBoundPort > 0 && port == muxTcpBoundPort) {
-                    OutputLogger.info("MC Router [TCP]: Bỏ qua TCP:" + port
-                            + " (đã do Smart Multiplexer đảm nhiệm)");
+                    OutputLogger.info(I18n.t("mc.tcp_skip_mux", port));
                     break;
                 }
                 for (String addr : addressesToTry) {
@@ -106,7 +106,7 @@ public class MinecraftRouter {
                         this.tcpServerSocket = new ServerSocket(port, 50, InetAddress.getByName(addr));
                         this.actualTcpPort = port;
                         threadPool.submit(this::acceptTcpLoop);
-                        OutputLogger.success("Minecraft Router [TCP]: " + addr + ":" + port);
+                        OutputLogger.success(I18n.t("mc.tcp_started", addr, port));
                         printTcpRoutes();
                         startedTransports++;
                         break;
@@ -127,8 +127,7 @@ public class MinecraftRouter {
                         this.actualUdpPort = port;
                         threadPool.submit(this::receiveUdpLoop);
                         threadPool.submit(this::udpSessionCleanupLoop);
-                        OutputLogger.success("Minecraft Router [UDP/MCPE]: " + addr + ":" + port
-                                + " → localhost:" + getEffectiveUdpTargets());
+                        OutputLogger.success(I18n.t("mc.udp_started", addr, port, getEffectiveUdpTargets()));
                         startedTransports++;
                         break;
                     } catch (IOException e) {
@@ -141,8 +140,8 @@ public class MinecraftRouter {
 
         if (startedTransports == 0 && !(enableTcp && muxTcpBoundPort > 0 && !enableUdp)) {
             this.running = false;
-            throw new IOException("Không thể mở Minecraft Router (" + routerType + ") trên cổng "
-                    + listenPort + (lastError != null ? ": " + lastError.getMessage() : ""));
+            throw new IOException(I18n.t("mc.start_err",
+                    routerType, listenPort, (lastError != null ? ": " + lastError.getMessage() : "")));
         }
     }
 
@@ -153,15 +152,14 @@ public class MinecraftRouter {
         this.routeTable = new ConcurrentHashMap<>(newRoutes);
         this.udpTargets = newUdpTargets != null ? new ArrayList<>(newUdpTargets) : new ArrayList<>();
         this.defaultPort = newDefaultPort;
-        OutputLogger.info("MC Router: Đã cập nhật bảng định tuyến (default=" + newDefaultPort
-                + ", udpTargets=" + getEffectiveUdpTargets() + ")");
+        OutputLogger.info(I18n.t("mc.updated", newDefaultPort, getEffectiveUdpTargets()));
     }
 
     private void printTcpRoutes() {
         for (Map.Entry<String, Integer> route : routeTable.entrySet()) {
-            OutputLogger.info("  [TCP] → '" + route.getKey() + "' → localhost:" + route.getValue());
+            OutputLogger.info(I18n.t("mc.route_item", route.getKey(), route.getValue()));
         }
-        OutputLogger.info("  [TCP] → (mặc định) → localhost:" + defaultPort);
+        OutputLogger.info(I18n.t("mc.route_default", defaultPort));
     }
 
     private List<Integer> buildCandidateBindPorts() {
@@ -216,7 +214,7 @@ public class MinecraftRouter {
         if (threadPool != null) {
             threadPool.shutdownNow();
         }
-        OutputLogger.info("Minecraft Router đã dừng.");
+        OutputLogger.info(I18n.t("mc.stopped"));
     }
 
     // ==========================================
@@ -260,11 +258,10 @@ public class MinecraftRouter {
                     try {
                         session = createUdpSession(packet.getAddress(), packet.getPort(), targetPort);
                         udpSessions.put(clientKey, session);
-                        OutputLogger.info(String.format(
-                                "MC Router [UDP] ✓ /%s [%s] → localhost:%d",
-                                clientKey, packetKind, targetPort));
+                        OutputLogger.info(I18n.t("mc.udp_relay",
+                                "/" + clientKey + " [" + packetKind + "]", targetPort));
                     } catch (IOException e) {
-                        OutputLogger.error("MC Router [UDP] Không thể tạo phiên relay: " + e.getMessage());
+                        OutputLogger.error(I18n.t("mc.udp_relay_err", e.getMessage()));
                         continue;
                     }
                 }
@@ -277,12 +274,12 @@ public class MinecraftRouter {
 
             } catch (SocketException e) {
                 if (running) {
-                    OutputLogger.error("MC Router [UDP] Lỗi Socket: " + e.getMessage());
+                    OutputLogger.error(I18n.t("mc.udp_socket_err", e.getMessage()));
                 }
                 break;
             } catch (IOException e) {
                 if (running) {
-                    OutputLogger.error("MC Router [UDP] Lỗi I/O: " + e.getMessage());
+                    OutputLogger.error(I18n.t("mc.udp_io_err", e.getMessage()));
                 }
             }
         }
@@ -366,12 +363,12 @@ public class MinecraftRouter {
                 threadPool.submit(() -> routeTcpConnection(client));
             } catch (SocketException e) {
                 if (running) {
-                    OutputLogger.error("MC Router [TCP]: Lỗi chấp nhận kết nối: " + e.getMessage());
+                    OutputLogger.error(I18n.t("mc.tcp_accept_err", e.getMessage()));
                 }
                 break;
             } catch (IOException e) {
                 if (running) {
-                    OutputLogger.error("MC Router [TCP]: Lỗi I/O: " + e.getMessage());
+                    OutputLogger.error(I18n.t("mc.tcp_io_err", e.getMessage()));
                 }
             }
         }
@@ -386,7 +383,7 @@ public class MinecraftRouter {
 
             HandshakeResult handshake = parseHandshake(clientIn);
             if (handshake == null) {
-                OutputLogger.warning("MC Router [TCP]: Gói Handshake không hợp lệ.");
+                OutputLogger.warning(I18n.t("mc.invalid_hs"));
                 client.close();
                 return;
             }
@@ -398,8 +395,7 @@ public class MinecraftRouter {
             try {
                 target = new Socket("127.0.0.1", targetPort);
             } catch (IOException e) {
-                OutputLogger.warning("MC Router [TCP]: Không thể kết nối localhost:" + targetPort
-                        + " cho '" + handshake.serverAddress + "'");
+                OutputLogger.warning(I18n.t("mc.connect_err", targetPort, handshake.serverAddress));
                 client.close();
                 return;
             }
@@ -490,12 +486,12 @@ public class MinecraftRouter {
         int bitOffset = 0;
         for (int i = 0; i < 5; i++) {
             int b = in.read();
-            if (b == -1) throw new IOException("Hết dữ liệu khi đọc VarInt");
+            if (b == -1) throw new IOException(I18n.t("mc.varint_eof"));
             value |= (b & 0x7F) << bitOffset;
             if ((b & 0x80) == 0) return value;
             bitOffset += 7;
         }
-        throw new IOException("VarInt quá dài (>5 bytes)");
+        throw new IOException(I18n.t("mc.varint_long"));
     }
 
     private VarIntResult readVarIntFromBytes(byte[] data, int offset) {

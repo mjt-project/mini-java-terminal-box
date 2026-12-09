@@ -1,5 +1,6 @@
 package com.mjt.box.network.multiplexer;
 
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.ui.OutputLogger;
 
 import java.io.ByteArrayOutputStream;
@@ -222,8 +223,7 @@ public class NetherNetHelper {
         // Log gọn trạng thái /v1/join để dễ theo dõi
         String statusLine = headers.split("\r?\n", 2)[0];
         if (!bodyStr.contains("a=candidate:")) {
-            OutputLogger.info(String.format("NetherNet [%s] ← %s (%d bytes JSON)",
-                    sessionTag, statusLine, rawBodyBytes.length));
+            OutputLogger.info(I18n.t("nethernet.json", sessionTag, statusLine, rawBodyBytes.length));
             return rawResponse;
         }
 
@@ -283,8 +283,7 @@ public class NetherNetHelper {
         byte[] newBodyBytes = rewritten.toString().getBytes(StandardCharsets.UTF_8);
         String newHeaders = updateHttpHeaders(headers, newBodyBytes.length);
 
-        OutputLogger.success(String.format(
-                "NetherNet-SDP [%s] ← %s | ICE: %s → %s:%d (Chuyển UDP về cổng BDS: %d)",
+        OutputLogger.success(I18n.t("nethernet.sdp",
                 sessionTag, statusLine,
                 firstOldAddr != null ? firstOldAddr : "internal",
                 publicEp.ip, publicEp.port, discoveredPort));

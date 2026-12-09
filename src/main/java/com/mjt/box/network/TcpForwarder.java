@@ -1,5 +1,6 @@
 package com.mjt.box.network;
 
+import com.mjt.box.i18n.I18n;
 import com.mjt.box.ui.OutputLogger;
 
 import java.io.IOException;
@@ -57,8 +58,7 @@ public class TcpForwarder {
         this.running = true;
 
         threadPool.submit(this::acceptLoop);
-        OutputLogger.success(String.format("TCP Forwarder [%s]: %s:%d → localhost:%d",
-            name, bindAddress, listenPort, targetPort));
+        OutputLogger.success(I18n.t("tcp_fwd.started", name, bindAddress, listenPort, targetPort));
     }
 
     /**
@@ -75,7 +75,7 @@ public class TcpForwarder {
         if (threadPool != null) {
             threadPool.shutdownNow();
         }
-        OutputLogger.info("TCP Forwarder [" + name + "] đã dừng. Tổng kết nối đang hoạt động: " + activeConnections.get());
+        OutputLogger.info(I18n.t("tcp_fwd.stopped", name, activeConnections.get()));
     }
 
     // ==========================================
@@ -89,13 +89,13 @@ public class TcpForwarder {
                 threadPool.submit(() -> handleConnection(clientSocket));
             } catch (SocketException e) {
                 if (running) {
-                    OutputLogger.error("TCP [" + name + "] Lỗi chấp nhận kết nối: " + e.getMessage());
+                    OutputLogger.error(I18n.t("tcp_fwd.accept_err", name, e.getMessage()));
                 }
                 // SocketException khi serverSocket bị đóng → thoát vòng lặp
                 break;
             } catch (IOException e) {
                 if (running) {
-                    OutputLogger.error("TCP [" + name + "] Lỗi I/O: " + e.getMessage());
+                    OutputLogger.error(I18n.t("tcp_fwd.io_err", name, e.getMessage()));
                 }
             }
         }
@@ -129,8 +129,7 @@ public class TcpForwarder {
             targetToClient.join();
 
         } catch (IOException e) {
-            OutputLogger.warning("TCP [" + name + "] Không thể kết nối đến localhost:" + targetPort
-                + " (Dịch vụ nội bộ chưa khởi động?)");
+            OutputLogger.warning(I18n.t("tcp_fwd.connect_err", name, targetPort));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
