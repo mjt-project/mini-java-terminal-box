@@ -1365,7 +1365,7 @@ public class DistroProvisioner {
         return hasHostCommand("command -v " + binName + " >/dev/null 2>&1");
     }
 
-    private static boolean hasHostCommand(String shellTest) {
+    public static boolean hasHostCommand(String shellTest) {
         try {
             Process p = new ProcessBuilder("/bin/sh", "-c", shellTest)
                     .redirectErrorStream(true)
@@ -1436,7 +1436,7 @@ public class DistroProvisioner {
         throw new RuntimeException(I18n.t("provision.distro.not_found", query) + " [" + validIds + "]");
     }
 
-    private static void downloadFile(String url, Path target, String taskName) throws Exception {
+    public static void downloadFile(String url, Path target, String taskName) throws Exception {
         HttpClient client = HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.ALWAYS)
                 .connectTimeout(Duration.ofSeconds(15))

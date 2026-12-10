@@ -820,6 +820,9 @@ public class EmbeddedSshSftpServer {
                 String[] activeProfile = !"host".equals(effectiveShellMode)
                         ? ProotOrchestrator.readHealthyActiveProfile()
                         : null;
+                if (activeProfile == null && !"host".equals(effectiveShellMode) && !"proot".equals(effectiveShellMode)) {
+                    activeProfile = ProotOrchestrator.readStoredHealthyRootfsProfile();
+                }
                 this.rootfsRealPath = (activeProfile != null)
                         ? resolveRealOrNormalizedPath(MjtPaths.resolve(activeProfile[0]).toPath())
                         : null;
@@ -956,9 +959,18 @@ public class EmbeddedSshSftpServer {
         private String buildWelcomeBanner(ProotOrchestrator.SshProcessSpec spec) {
             String[] active = ProotOrchestrator.readHealthyActiveProfile();
             boolean usingProot = active != null && !"host".equals(sshConfig.getShellMode());
-            String envDesc = usingProot
-                    ? I18n.t("ssh.env.proot", new java.io.File(active[0]).getName())
-                    : I18n.t("ssh.env.host", System.getProperty("os.name"));
+            boolean usingRootless = spec.ptyMethod != null
+                    && (spec.ptyMethod.startsWith("rootless-") || spec.ptyMethod.startsWith("userns-"));
+            String envDesc;
+            if (usingProot) {
+                envDesc = I18n.t("ssh.env.proot", new java.io.File(active[0]).getName());
+            } else if (usingRootless) {
+                String[] stored = ProotOrchestrator.readStoredHealthyRootfsProfile();
+                String label = stored != null ? new java.io.File(stored[0]).getName() : "ubuntu";
+                envDesc = I18n.t("ssh.env.rootless", label);
+            } else {
+                envDesc = I18n.t("ssh.env.host", System.getProperty("os.name"));
+            }
             String ptyStatus = spec.realPty
                     ? " | PTY: " + spec.ptyMethod
                     : (isWindowsHost() ? " | Pipe" : I18n.t("ssh.pty.pipe_fallback"));

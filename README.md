@@ -121,6 +121,7 @@ java -jar target/mjt-box-beta-0.3.0.jar mjtbox proot check
 | `mjtbox proot channel <stable\|beta\|dev\|nightly>` | Switch release channel in `config/proot-config.conf` |
 | `mjtbox proot version <auto\|latest\|5.5.0>` | Track newest release or pin an explicit PRoot version |
 | `mjtbox proot source <github\|auto\|gitlab\|alpine\|custom>` | Choose download source (`github` prioritized by default) |
+| `mjtbox proot backend <auto\|proot\|userns\|rootless\|host>` | Configure execution backend (`PRoot -> UserNS -> LD_PRELOAD -> Host`) |
 | `mjtbox proot custom-url <url\|none>` | Set or clear `custom-download-url` (GitHub URLs recommended when available) |
 
 ### 3. Run as a Minecraft Plugin (Minecraft 1.14+ / Java 11+)
@@ -209,6 +210,7 @@ All configuration files are generated automatically at startup and support **Hot
 | `auto-boot-os` | *(empty)* | Distro ID to auto-boot without the console menu (`alpine-3.24`, `ubuntu-22.04`, `debian-bullseye`) |
 | `debian-frontend-noninteractive` | `true` | Run `apt` non-interactively on Ubuntu/Debian |
 | `proot-seccomp` | `auto` | Toggle PRoot seccomp (`auto`, `true`, `false`) |
+| `execution-backend` | `auto` | Multi-tier execution backend: `auto` (`PRoot` -> `UserNS` -> `LD_PRELOAD` `fakechroot+fakeroot-tcp` -> `Host`), `proot`, `userns`, `rootless`, or `host` |
 
 ### 4. `config/minecraft-player-access.json` — In-Game `/mjtbox` Player Access Whitelist
 

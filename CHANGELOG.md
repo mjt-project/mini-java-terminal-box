@@ -7,6 +7,10 @@ All notable changes to **MJT Box** are documented in this file.
 ## [beta v0.3.0] - 2026-12-10
 
 ### Added
+- **Multi-Tier Non-Ptrace Rootless Execution Engine (`RootlessRuntimeEngine`, `ProotOrchestrator`, `ProotConfigManager`)**:
+  - Added automatic rootless fallback tiers when a host container blocks `ptrace(TRACEME)` (`CapEff=0`, `NoNewPrivs=1`, `Seccomp=2`): **PRoot -> User Namespace (`bwrap` / `unshare -r -U`) -> User-Space `ld-linux` + `LD_PRELOAD` (`fakechroot` + `fakeroot-tcp` + `faked-tcp`) -> Host Shell Fallback**.
+  - Self-provisions virtual root parameters inside the guest rootfs without host privilege changes: virtual `UID=0` (`fakeroot-tcp`), `/etc/resolv.conf`, `/etc/hosts`, writable `/tmp` (`TMPDIR=/tmp`), `/workspace` mapping, and `APT::Sandbox::User "root"` (`99-mjt-rootless`) so `apt` works without user-dropping syscalls.
+  - Added `execution-backend` (`auto | proot | userns | rootless | host`) in `config/proot-config.conf`, `mjtbox proot backend <...>`, host fallback support for Paper `/mjtbox exec`, and isolated `MJT_GUEST_LD_PRELOAD` PTY forwarding in SSH.
 - **Strict `/mjtbox` In-Game Player Whitelist (`MinecraftPlayerAccessManager`, `config/minecraft-player-access.json`)**:
   - In-game players (including OPs or `*` permission holders) are now blocked from `/mjtbox` execution and tab-completion unless explicitly listed in `config/minecraft-player-access.json` matching player name + optional UUID + optional IP (Console/RCON callers remain always allowed).
   - Added `mjtbox access add <player_name|uuid|ip>`, `mjtbox access remove <player_name|uuid|ip>`, and `mjtbox access show` across both CLI and Paper (auto-resolving live online player UUID and IP in Paper).

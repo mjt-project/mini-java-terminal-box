@@ -9,6 +9,9 @@ import com.mjt.box.config.ProotConfigManager;
 import com.mjt.box.config.ProotConfigManager.ProotConfig;
 import com.mjt.box.config.StartupScriptManager;
 import com.mjt.box.engine.ProotOrchestrator;
+import com.mjt.box.engine.RootlessRuntimeEngine;
+import com.mjt.box.engine.RootlessRuntimeEngine.ExecutionBackend;
+import com.mjt.box.engine.RootlessRuntimeEngine.PreloadSessionSpec;
 import com.mjt.box.i18n.I18n;
 import com.mjt.box.network.NetworkConfig;
 import com.mjt.box.network.ServiceEndpoint;
@@ -1959,6 +1962,130 @@ class ServiceIntegrationTest {
         I18n.setLocale(I18n.LANG_EN);
         I18n.ensureLangFiles();
         assertFalse(I18n.t("paper.port_bridge_active", 25565, 25565).startsWith("[MJTBox]"));
+    }
+
+    @Test
+    void rootlessRuntimeEngineProvisionsGuestParamsAndParsesDebArchives() throws Exception {
+        MjtPaths.init(tempDir.toFile());
+        ProotOrchestrator.resetRuntimeStateForTests();
+        ConfigManager.loadConfig();
+        ProotConfigManager.reloadSilent();
+
+        assertEquals("auto", ProotConfigManager.getConfig().getExecutionBackend());
+        CliResult setBackend = MjtCliEngine.executeLine("mjtbox proot backend rootless", "test", "standalone");
+        assertEquals(0, setBackend.getExitCode());
+        assertEquals("rootless", ProotConfigManager.getConfig().getExecutionBackend());
+        CliResult getBackend = MjtCliEngine.executeLine("mjtbox setting get execution-backend", "test", "standalone");
+        assertTrue(getBackend.getOutput().endsWith("execution-backend=rootless"));
+
+        // Verify self-provided rootless guest files (resolv.conf, hosts, tmp, APT::Sandbox::User "root")
+        Path rootfs = tempDir.resolve(".mjt-box/roots/ubuntu-22.04-fs");
+        Path etc = rootfs.resolve("etc");
+        Files.createDirectories(etc);
+        Files.createDirectories(rootfs.resolve("lib/x86_64-linux-gnu"));
+        Path fakeLoader = rootfs.resolve("lib/x86_64-linux-gnu/ld-2.35.so");
+        Files.writeString(fakeLoader, "elf", StandardCharsets.UTF_8);
+        Path usrBin = rootfs.resolve("usr/bin");
+        Files.createDirectories(usrBin);
+        Path bashBin = usrBin.resolve("bash");
+        Files.writeString(bashBin, "bash", StandardCharsets.UTF_8);
+        try {
+            Files.createDirectories(rootfs.resolve("lib64"));
+            Files.createSymbolicLink(rootfs.resolve("lib64/ld-linux-x86-64.so.2"),
+                    java.nio.file.Paths.get("/lib/x86_64-linux-gnu/ld-2.35.so"));
+            Files.createSymbolicLink(rootfs.resolve("bin"), java.nio.file.Paths.get("usr/bin"));
+        } catch (Exception ignored) {
+            Files.writeString(rootfs.resolve("lib64/ld-linux-x86-64.so.2"), "elf", StandardCharsets.UTF_8);
+            Files.createDirectories(rootfs.resolve("bin"));
+            Files.writeString(rootfs.resolve("bin/bash"), "bash", StandardCharsets.UTF_8);
+        }
+
+        RootlessRuntimeEngine.prepareSelfProvidedGuestParams(rootfs.toFile(), ".mjt-box/roots/ubuntu-22.04-fs", tempDir.toFile());
+
+        assertTrue(Files.isDirectory(rootfs.resolve("tmp")));
+        assertTrue(Files.isDirectory(rootfs.resolve("dev/shm")));
+        assertTrue(Files.isRegularFile(etc.resolve("resolv.conf")));
+        assertTrue(Files.readString(etc.resolve("resolv.conf")).contains("nameserver"));
+        assertTrue(Files.readString(etc.resolve("hosts")).contains("127.0.0.1 localhost"));
+        Path aptCfg = rootfs.resolve("etc/apt/apt.conf.d/99-mjt-rootless");
+        assertTrue(Files.isRegularFile(aptCfg));
+        assertTrue(Files.readString(aptCfg).contains("APT::Sandbox::User \"root\";"));
+
+        // Safe intra-rootfs path resolution never escapes rootfs
+        assertNotNull(RootlessRuntimeEngine.findRootfsElfLoader(rootfs.toFile(), "x86_64"));
+        assertNotNull(RootlessRuntimeEngine.resolvePathInsideRootfs(rootfs.toFile(), "/bin/bash"));
+        assertNull(RootlessRuntimeEngine.resolvePathInsideRootfs(rootfs.toFile(), "../../etc/passwd"),
+                "Path traversal outside rootfs must return null");
+
+        // Official Debian/Ubuntu package URL resolution & pool fallback
+        String sampleHtml = "<a href=\"http://archive.ubuntu.com/ubuntu/pool/universe/f/fakechroot/libfakechroot_2.20.1+ds-2_amd64.deb\">mirror</a>";
+        assertEquals("pool/universe/f/fakechroot/libfakechroot_2.20.1+ds-2_amd64.deb",
+                RootlessRuntimeEngine.parsePackageDownloadPathFromHtml(sampleHtml, "libfakechroot", "amd64"));
+        String poolHtml = "<a href=\"libfakeroot_1.24-1_amd64.deb\">old</a>"
+                + "<a href=\"libfakeroot_1.28-1ubuntu1_amd64.deb\">jammy</a>"
+                + "<a href=\"libfakeroot_1.33-1_amd64.deb\">noble</a>";
+        assertEquals("libfakeroot_1.28-1ubuntu1_amd64.deb",
+                RootlessRuntimeEngine.selectBestPoolDebFilename(poolHtml, "libfakeroot", "amd64", "jammy"));
+
+        // UNIX ar (.deb) payload extraction in pure Java
+        byte[] payload = "synthetic-tar-bytes".getBytes(StandardCharsets.US_ASCII);
+        ByteArrayOutputStream arOut = new ByteArrayOutputStream();
+        arOut.write("!<arch>\n".getBytes(StandardCharsets.US_ASCII));
+        String hdr = String.format("%-16s%-12s%-6s%-6s%-8s%-10d`\n",
+                "data.tar.zst/", "0", "0", "0", "100644", payload.length);
+        arOut.write(hdr.getBytes(StandardCharsets.US_ASCII));
+        arOut.write(payload);
+        if (payload.length % 2 != 0) {
+            arOut.write('\n');
+        }
+        Path fakeDeb = tempDir.resolve("sample.deb");
+        Files.write(fakeDeb, arOut.toByteArray());
+        Path extractDir = tempDir.resolve("extract-deb");
+        Files.createDirectories(extractDir);
+        File extractedTar = RootlessRuntimeEngine.extractDebDataArchive(fakeDeb.toFile(), extractDir.toFile());
+        assertNotNull(extractedTar);
+        assertEquals("synthetic-tar-bytes", Files.readString(extractedTar.toPath(), StandardCharsets.US_ASCII));
+
+        // PreloadSessionSpec environment isolation for direct vs host-python3 PTY wrapper
+        PreloadSessionSpec spec = new PreloadSessionSpec(
+                tempDir.resolve(".mjt-box/rootless/ubuntu-jammy-amd64").toString(),
+                fakeLoader.toString(),
+                bashBin.toString(),
+                "/tmp/libfakechroot.so",
+                "/tmp/libfakeroot-tcp.so",
+                "/tmp/faked-tcp",
+                "45123",
+                rootfs.toString(),
+                tempDir.toString(),
+                "/tmp/libs",
+                "/tmp/libfakeroot-tcp.so:/tmp/libfakechroot.so",
+                "/dev:/proc:/sys",
+                "/sbin/ldconfig=/bin/true");
+        Map<String, String> ptyEnv = new java.util.HashMap<>();
+        spec.applyEnvironment(ptyEnv, true, "/workspace", "/usr/bin:/bin");
+        assertNull(ptyEnv.get("LD_PRELOAD"), "PTY wrapper must defer LD_PRELOAD via MJT_GUEST_LD_PRELOAD");
+        assertEquals("/tmp/libfakeroot-tcp.so:/tmp/libfakechroot.so", ptyEnv.get("MJT_GUEST_LD_PRELOAD"));
+        assertEquals("45123", ptyEnv.get("FAKEROOTKEY"));
+        assertEquals("/tmp", ptyEnv.get("TMPDIR"));
+        assertEquals("rootless", ptyEnv.get("MJT_EXEC_BACKEND"));
+        assertEquals(ExecutionBackend.ROOTLESS_PRELOAD.getId(), ptyEnv.get("MJT_EXEC_BACKEND"));
+
+        // Verify host /usr/bin/script wrapper isolates host environment from guest GLIBC LD_LIBRARY_PATH / LD_PRELOAD
+        Map<String, String> hostScriptEnv = new java.util.HashMap<>();
+        spec.applyEnvironment(hostScriptEnv, false, "/workspace", "/usr/bin:/bin");
+        List<String> isolatedTarget = ProotOrchestrator.buildIsolatedScriptTargetCommand(
+                spec.buildCommand(Collections.emptyList()),
+                java.util.Arrays.asList(bashBin.toString(), "-i"),
+                hostScriptEnv,
+                false);
+        assertEquals("env", isolatedTarget.get(0));
+        assertTrue(isolatedTarget.contains("LD_PRELOAD=/tmp/libfakeroot-tcp.so:/tmp/libfakechroot.so"));
+        assertTrue(isolatedTarget.contains("LD_LIBRARY_PATH=/tmp/libs"));
+        ProotOrchestrator.stripGuestLoaderVars(hostScriptEnv);
+        assertNull(hostScriptEnv.get("LD_PRELOAD"));
+        assertNull(hostScriptEnv.get("LD_LIBRARY_PATH"));
+        assertNull(hostScriptEnv.get("FAKECHROOT_BASE"));
+        assertNull(hostScriptEnv.get("FAKEROOTKEY"));
     }
 
     private static int findFreePort() throws IOException {

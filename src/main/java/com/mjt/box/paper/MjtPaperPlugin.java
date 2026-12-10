@@ -9,6 +9,8 @@ import com.mjt.box.config.MinecraftPlayerAccessManager.PlayerAccessEntry;
 import com.mjt.box.config.MjtPaths;
 import com.mjt.box.config.StartupScriptManager;
 import com.mjt.box.engine.ProotOrchestrator;
+import com.mjt.box.engine.RootlessRuntimeEngine;
+import com.mjt.box.engine.RootlessRuntimeEngine.ExecutionBackend;
 import com.mjt.box.i18n.I18n;
 import com.mjt.box.network.NetworkConfig;
 import com.mjt.box.network.ServiceEndpoint;
@@ -247,16 +249,26 @@ public class MjtPaperPlugin extends JavaPlugin {
                     sender.sendMessage(I18n.t("paper.exec.usage"));
                     return true;
                 }
-                if (orchestrator == null || !orchestrator.isAlive()) {
-                    sender.sendMessage(I18n.t("paper.proot_not_running"));
+                String shellCmd = String.join(" ", Arrays.copyOfRange(args, 1, args.length));
+                if (orchestrator != null && orchestrator.isAlive()) {
+                    if (orchestrator.sendInput(shellCmd)) {
+                        sender.sendMessage(I18n.t("paper.exec.sent", shellCmd));
+                    } else {
+                        sender.sendMessage(I18n.t("paper.exec.fail"));
+                    }
                     return true;
                 }
-                String shellCmd = String.join(" ", Arrays.copyOfRange(args, 1, args.length));
-                if (orchestrator.sendInput(shellCmd)) {
-                    sender.sendMessage(I18n.t("paper.exec.sent", shellCmd));
-                } else {
-                    sender.sendMessage(I18n.t("paper.exec.fail"));
+                if (ProotOrchestrator.isPtraceBlockedOnHost() || isLinuxHost()) {
+                    sender.sendMessage(I18n.t("paper.exec.fallback_running", shellCmd));
+                    Thread execThread = new Thread(() -> {
+                        int code = ProotOrchestrator.executeOneShotCommand(shellCmd, line -> sender.sendMessage(line));
+                        sender.sendMessage(I18n.t("paper.exec.fallback_done", code));
+                    }, "MJTBox-Exec-Fallback");
+                    execThread.setDaemon(true);
+                    execThread.start();
+                    return true;
                 }
+                sender.sendMessage(I18n.t("paper.proot_not_running"));
                 return true;
             case "log":
                 sendRecentLogs(sender, args.length > 1 ? parsePositiveInt(args[1], 10) : 10);
@@ -328,7 +340,10 @@ public class MjtPaperPlugin extends JavaPlugin {
             return filterPrefix(Arrays.asList("list", "get", "set", "general", "proot", "account", "service", "sshd", "sftp", "ftp", "all"), args[1]);
         }
         if (args.length == 2 && "proot".equalsIgnoreCase(args[0])) {
-            return filterPrefix(Arrays.asList("status", "check", "update", "channel", "version", "source", "custom-url"), args[1]);
+            return filterPrefix(Arrays.asList("status", "check", "update", "channel", "version", "source", "backend", "custom-url"), args[1]);
+        }
+        if (args.length == 3 && "proot".equalsIgnoreCase(args[0]) && "backend".equalsIgnoreCase(args[1])) {
+            return filterPrefix(Arrays.asList("auto", "proot", "userns", "rootless", "host"), args[2]);
         }
         if (args.length == 3 && "proot".equalsIgnoreCase(args[0]) && "channel".equalsIgnoreCase(args[1])) {
             return filterPrefix(Arrays.asList("stable", "beta", "dev", "nightly"), args[2]);
@@ -751,8 +766,11 @@ public class MjtPaperPlugin extends JavaPlugin {
         if (serviceManager != null) {
             sender.sendMessage(I18n.t("paper.status.svc", String.join(" | ", serviceManager.getStatusSummaries())));
         }
+        ExecutionBackend activeBackend = RootlessRuntimeEngine.getActiveBackend();
         String prootState = prootAlive
-                ? I18n.t("paper.status.proot_up", activeRootfs)
+                ? (activeBackend == ExecutionBackend.PROOT
+                        ? I18n.t("paper.status.proot_up", activeRootfs)
+                        : I18n.t("paper.status.rootless_up", activeBackend.getDisplayName(), activeRootfs))
                 : (ProotOrchestrator.isPtraceBlockedOnHost()
                         ? I18n.t("paper.status.proot_ptrace_fallback")
                         : I18n.t("paper.status.inactive"));

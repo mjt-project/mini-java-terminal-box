@@ -49,7 +49,8 @@ mjt-box/
     │           │   ├── DistroProvisioner.java # Installs PRoot (.mjt-box/proot/bin/proot), downloads & extracts rootfs
     │           │   └── ProotReleaseResolver.java # Checks PRoot latest releases, channels & GitHub-priority downloads
     │           ├── engine/
-    │           │   └── ProotOrchestrator.java # Boots PRoot, manages interactive SSH sessions, PTY tiers & shell prompt
+    │           │   ├── ProotOrchestrator.java # Boots PRoot/rootless backends, SSH sessions, PTY tiers & shell prompt
+    │           │   └── RootlessRuntimeEngine.java # Non-ptrace UserNS & LD_PRELOAD (fakechroot + fakeroot-tcp) backend
     │           ├── service/
     │           │   ├── ServiceType.java     # SSH, SFTP, FTP identifiers with default & fallback ports
     │           │   ├── ServiceConfig.java   # Service configuration model & SSH prompt hostname settings

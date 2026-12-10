@@ -10,6 +10,8 @@ import com.mjt.box.config.ProotConfigManager;
 import com.mjt.box.config.ProotConfigManager.ProotConfig;
 import com.mjt.box.config.StartupScriptManager;
 import com.mjt.box.engine.ProotOrchestrator;
+import com.mjt.box.engine.RootlessRuntimeEngine;
+import com.mjt.box.engine.RootlessRuntimeEngine.ExecutionBackend;
 import com.mjt.box.i18n.I18n;
 import com.mjt.box.network.NetworkConfig;
 import com.mjt.box.network.VirtualNetworkManager;
@@ -814,6 +816,15 @@ public final class MjtCliEngine {
                 }
                 ProotConfigManager.setProotSetting("custom-download-url", args.get(1));
                 return new CliResult(0, "[+] custom-download-url=" + ProotConfigManager.getConfig().getCustomDownloadUrl(), "none");
+            case "backend":
+            case "exec-backend":
+            case "execution-backend":
+                if (args.size() < 2) {
+                    return new CliResult(0, "execution-backend=" + ProotConfigManager.getConfig().getExecutionBackend()
+                            + " (active=" + RootlessRuntimeEngine.getActiveBackend().getDisplayName() + ")", "none");
+                }
+                ProotConfigManager.setProotSetting("execution-backend", args.get(1));
+                return new CliResult(0, "[+] execution-backend=" + ProotConfigManager.getConfig().getExecutionBackend(), "none");
             case "help":
             case "--help":
             case "-h":
@@ -956,8 +967,14 @@ public final class MjtCliEngine {
         sb.append("=== PRoot Config (").append(ProotConfigManager.PROOT_CONFIG_FILE).append(") ===\n");
         sb.append("  installed-binary          : ").append(prootBin != null && prootBin.exists() ? prootBin.getPath() : "(missing)").append('\n');
         sb.append("  installed-version         : ").append(meta[0]).append(" (source=").append(meta[1]).append(")\n");
+        ExecutionBackend activeBackend = RootlessRuntimeEngine.getActiveBackend();
+        sb.append("  active-backend            : ").append(activeBackend.getDisplayName());
+        if (!RootlessRuntimeEngine.getActiveBackendDetail().isEmpty()) {
+            sb.append(" [").append(RootlessRuntimeEngine.getActiveBackendDetail()).append("]");
+        }
+        sb.append('\n');
         if (ProotOrchestrator.isPtraceBlockedOnHost()) {
-            sb.append("  kernel-ptrace             : BLOCKED by host container (Host Shell Fallback active)\n");
+            sb.append("  kernel-ptrace             : BLOCKED by host container (").append(activeBackend.getDisplayName()).append(" active)\n");
         }
         for (Map.Entry<String, String> e : ProotConfigManager.getSettingsSnapshot().entrySet()) {
             sb.append(String.format("  %-26s: %s\n", e.getKey(), e.getValue()));
@@ -1074,12 +1091,17 @@ public final class MjtCliEngine {
         sb.append("  Environment : ").append(host.describeSummary()).append('\n');
         sb.append("  Language    : ").append(I18n.getCurrentLocale())
                 .append(" (").append(ConfigManager.GENERAL_CONFIG_FILE).append(")\n");
+        ExecutionBackend activeBackend = RootlessRuntimeEngine.getActiveBackend();
         sb.append("  PRoot       : ").append(meta[0])
                 .append(" [channel=").append(pCfg.getChannel())
                 .append(", source=").append(pCfg.getSource())
                 .append(", target=").append(pCfg.getVersion()).append("]")
-                .append(ProotOrchestrator.isPtraceBlockedOnHost() ? " [Host Fallback: ptrace blocked]" : "")
+                .append(ProotOrchestrator.isPtraceBlockedOnHost()
+                        ? " [ptrace blocked -> " + activeBackend.getDisplayName() + "]"
+                        : "")
                 .append('\n');
+        sb.append("  Backend     : ").append(activeBackend.getDisplayName())
+                .append(" (configured=").append(pCfg.getExecutionBackend()).append(")\n");
         if (!ACTIVE_HOOKS.getActiveRootfs().isEmpty()) {
             sb.append("  RootFS      : ").append(ACTIVE_HOOKS.getActiveRootfs())
                     .append(" (").append(ACTIVE_HOOKS.getActiveShell()).append(")\n");
@@ -1171,6 +1193,7 @@ public final class MjtCliEngine {
                 || "custom-download-url".equals(lower) || "check-latest-on-startup".equals(lower)
                 || "auto-update".equals(lower) || "auto-boot-os".equals(lower)
                 || "debian-frontend-noninteractive".equals(lower) || "proot-seccomp".equals(lower)
+                || "execution-backend".equals(lower) || "backend".equals(lower) || "rootless-backend".equals(lower)
                 || "version".equals(lower) || "channel".equals(lower) || "source".equals(lower)
                 || "custom-url".equals(lower)) {
             return new SettingTarget("proot", ProotConfigManager.PROOT_CONFIG_FILE,
