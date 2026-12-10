@@ -11,6 +11,7 @@ import com.mjt.box.network.SimpleJsonParser;
 import com.mjt.box.network.VirtualNetworkManager;
 import com.mjt.box.network.multiplexer.ProtocolType;
 import com.mjt.box.provision.DistroProvisioner;
+import com.mjt.box.service.DaemonConfigs.AccountDirectoryConfig;
 import com.mjt.box.ui.ConsoleMenu;
 import com.sun.net.httpserver.HttpServer;
 import org.apache.sshd.client.SshClient;
@@ -18,6 +19,7 @@ import org.apache.sshd.client.channel.ChannelShell;
 import org.apache.sshd.client.channel.ClientChannel;
 import org.apache.sshd.client.channel.ClientChannelEvent;
 import org.apache.sshd.client.session.ClientSession;
+import org.apache.sshd.common.util.net.SshdSocketAddress;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.client.SftpClientFactory;
 import org.junit.jupiter.api.AfterEach;
@@ -91,28 +93,45 @@ class ServiceIntegrationTest {
         assertTrue(Files.isDirectory(configDir));
         assertTrue(Files.isRegularFile(netConfigFile));
         assertTrue(Files.isRegularFile(serviceFile));
-        assertFalse(Files.exists(configDir.resolve("service")), "Should use single config/service.conf instead of config/service/");
+        assertTrue(Files.isDirectory(configDir.resolve("service")), "Should initialize config/service/ daemon config directory");
+        Path sshdFile = configDir.resolve("service/sshd.conf");
+        Path sftpFile = configDir.resolve("service/sftp.conf");
+        Path ftpFile = configDir.resolve("service/ftp.conf");
+        Path accountFile = configDir.resolve("service/account.conf");
+        assertTrue(Files.isRegularFile(accountFile), "config/service/account.conf must exist");
+        assertTrue(Files.isRegularFile(sshdFile), "config/service/sshd.conf must exist");
+        assertTrue(Files.isRegularFile(sftpFile), "config/service/sftp.conf must exist");
+        assertTrue(Files.isRegularFile(ftpFile), "config/service/ftp.conf must exist");
+        assertTrue(Files.readString(sshdFile, StandardCharsets.UTF_8).contains("AllowTcpForwarding=all"));
         assertFalse(Files.exists(configDir.resolve("server.conf")), "Canonical config file must be config/service.conf");
 
         String netJson = Files.readString(netConfigFile, StandardCharsets.UTF_8);
         Map<String, Object> parsedNet = SimpleJsonParser.parseObject(netJson);
         assertFalse(parsedNet.containsKey("service"), "network.json must not contain 'service'");
 
+        String accountText = Files.readString(accountFile, StandardCharsets.UTF_8);
+        assertTrue(accountText.contains("ssh=true"));
+        assertTrue(accountText.contains("sftp=true"));
+        assertTrue(accountText.contains("ftp=false"));
+        assertTrue(accountText.contains("username=mjt"));
+        assertTrue(accountText.contains("password="));
+
         String serviceText = Files.readString(serviceFile, StandardCharsets.UTF_8);
-        assertTrue(serviceText.contains("ssh-enable=true"));
-        assertTrue(serviceText.contains("sftp-enable=true"));
-        assertTrue(serviceText.contains("ftp-enable=true"));
-        assertTrue(serviceText.contains("username=mjt"));
-        assertFalse(serviceText.contains("sftp-username="), "Credentials must be declared once only");
-        assertFalse(serviceText.contains("ftp-username="), "Credentials must be declared once only");
+        assertFalse(serviceText.contains("sftp-username="), "Credentials must not be duplicated in service.conf");
+        assertFalse(serviceText.contains("ftp-username="), "Credentials must not be duplicated in service.conf");
 
         Map<ServiceType, ServiceConfig> all = ServiceConfigManager.loadAll();
+        AccountDirectoryConfig accCfg = ServiceConfigManager.loadAccountConfig();
+        assertTrue(accCfg.isSshEnabled());
+        assertTrue(accCfg.isSftpEnabled());
+        assertFalse(accCfg.isFtpEnabled(), "FTP must be disabled by default in account.conf");
+
         String expectedUser = all.get(ServiceType.SSH).getUsername();
         String expectedPass = all.get(ServiceType.SSH).getPassword();
         for (ServiceType t : ServiceType.values()) {
             ServiceConfig cfg = all.get(t);
             assertNotNull(cfg);
-            assertTrue(cfg.isEnabled());
+            assertEquals(t != ServiceType.FTP, cfg.isEnabled());
             assertTrue(cfg.isSmartPlexRoute());
             assertEquals("127.0.0.1", cfg.getIp());
             assertTrue(cfg.isPortAuto());
@@ -1061,6 +1080,319 @@ class ServiceIntegrationTest {
         } finally {
             I18n.setLocale(previousLocale);
         }
+    }
+
+    @Test
+    void supportsLocalTcpPortForwardingOverSshThroughSmartMultiplexer() throws Exception {
+        MjtPaths.init(tempDir.toFile());
+        Files.createDirectories(tempDir.resolve("config"));
+
+        int sshPort = findFreePort();
+        int muxPort = findFreePort();
+
+        try (ServerSocket echoServer = new ServerSocket(0, 10, java.net.InetAddress.getByName("127.0.0.1"))) {
+            int backendPort = echoServer.getLocalPort();
+            Thread echoThread = new Thread(() -> {
+                try {
+                    while (!echoServer.isClosed()) {
+                        try (Socket conn = echoServer.accept();
+                             BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                             BufferedWriter bw = new BufferedWriter(new OutputStreamWriter(conn.getOutputStream(), StandardCharsets.UTF_8))) {
+                            String line = br.readLine();
+                            if (line != null) {
+                                bw.write("VNC_PONG:" + line + "\n");
+                                bw.flush();
+                            }
+                        } catch (IOException ignored) {
+                            break;
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }, "Test-Echo-Backend");
+            echoThread.setDaemon(true);
+            echoThread.start();
+
+            Files.writeString(tempDir.resolve("config/service.conf"),
+                    "ssh-enable=true\n"
+                            + "sftp-enable=false\n"
+                            + "ftp-enable=false\n"
+                            + "smart-multiplexer-route=true\n"
+                            + "ip=127.0.0.1\n"
+                            + "username=mjt\npassword=SecretFwd123\n"
+                            + "ssh-port=" + sshPort + "\nssh-shell-mode=host\n",
+                    StandardCharsets.UTF_8);
+
+            Files.writeString(tempDir.resolve("config/network.json"),
+                    "{\n"
+                            + "  \"enabled\": true,\n"
+                            + "  \"bind_address\": \"127.0.0.1\",\n"
+                            + "  \"auto_reload\": false,\n"
+                            + "  \"smart_multiplexer\": { \"enabled\": true, \"listen_port\": " + muxPort + " },\n"
+                            + "  \"ai_assistant\": { \"enabled\": false },\n"
+                            + "  \"tcp\": {},\n"
+                            + "  \"udp\": {}\n"
+                            + "}\n",
+                    StandardCharsets.UTF_8);
+
+            serviceManager = new ServiceManager();
+            serviceManager.start();
+            networkManager = new VirtualNetworkManager(NetworkConfig.load(), serviceManager);
+            networkManager.start();
+
+            assertTrue(Files.isRegularFile(tempDir.resolve("config/service/sshd.conf")));
+
+            try (SshClient client = SshClient.setUpDefaultClient()) {
+                client.start();
+                try (ClientSession sess = client.connect("mjt", "127.0.0.1", networkManager.getActiveMultiplexerPort())
+                        .verify(5, TimeUnit.SECONDS).getSession()) {
+                    sess.addPasswordIdentity("SecretFwd123");
+                    sess.auth().verify(5, TimeUnit.SECONDS);
+
+                    SshdSocketAddress localBound = sess.startLocalPortForwarding(
+                            new SshdSocketAddress("127.0.0.1", 0),
+                            new SshdSocketAddress("127.0.0.1", backendPort));
+                    assertTrue(localBound.getPort() > 0);
+
+                    try (Socket fwdSock = new Socket("127.0.0.1", localBound.getPort())) {
+                        fwdSock.setSoTimeout(4000);
+                        BufferedWriter bw = new BufferedWriter(new OutputStreamWriter(fwdSock.getOutputStream(), StandardCharsets.UTF_8));
+                        BufferedReader br = new BufferedReader(new InputStreamReader(fwdSock.getInputStream(), StandardCharsets.UTF_8));
+                        bw.write("PING_5901\n");
+                        bw.flush();
+                        assertEquals("VNC_PONG:PING_5901", br.readLine());
+                    } finally {
+                        sess.stopLocalPortForwarding(localBound);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void enforcesSshdConfForwardingPermitOpenAndTtyPoliciesWithHotReload() throws Exception {
+        MjtPaths.init(tempDir.toFile());
+        Files.createDirectories(tempDir.resolve("config/service"));
+
+        int sshPort = findFreePort();
+
+        try (ServerSocket allowedServer = new ServerSocket(0, 10, java.net.InetAddress.getByName("127.0.0.1"));
+             ServerSocket blockedServer = new ServerSocket(0, 10, java.net.InetAddress.getByName("127.0.0.1"))) {
+            int allowedPort = allowedServer.getLocalPort();
+            int blockedPort = blockedServer.getLocalPort();
+
+            Thread allowedThread = new Thread(() -> {
+                try {
+                    while (!allowedServer.isClosed()) {
+                        try (Socket conn = allowedServer.accept();
+                             BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                             BufferedWriter bw = new BufferedWriter(new OutputStreamWriter(conn.getOutputStream(), StandardCharsets.UTF_8))) {
+                            String line = br.readLine();
+                            if (line != null) {
+                                bw.write("ALLOWED:" + line + "\n");
+                                bw.flush();
+                            }
+                        } catch (IOException ignored) {
+                            break;
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }, "Test-Allowed-Backend");
+            allowedThread.setDaemon(true);
+            allowedThread.start();
+
+            Files.writeString(tempDir.resolve("config/service.conf"),
+                    "ssh-enable=true\n"
+                            + "sftp-enable=false\n"
+                            + "ftp-enable=false\n"
+                            + "smart-multiplexer-route=false\n"
+                            + "ip=127.0.0.1\n"
+                            + "username=mjt\npassword=PolicyPass123\n"
+                            + "ssh-port=" + sshPort + "\nssh-shell-mode=host\n",
+                    StandardCharsets.UTF_8);
+
+            Path sshdConf = tempDir.resolve("config/service/sshd.conf");
+            Files.writeString(sshdConf,
+                    "AllowTcpForwarding=local\n"
+                            + "PermitOpen=127.0.0.1:" + allowedPort + "\n"
+                            + "PermitTTY=no\n"
+                            + "PermitExec=yes\n",
+                    StandardCharsets.UTF_8);
+
+            serviceManager = new ServiceManager();
+            serviceManager.start();
+
+            try (SshClient client = SshClient.setUpDefaultClient()) {
+                client.start();
+                try (ClientSession sess = client.connect("mjt", "127.0.0.1", sshPort)
+                        .verify(5, TimeUnit.SECONDS).getSession()) {
+                    sess.addPasswordIdentity("PolicyPass123");
+                    sess.auth().verify(5, TimeUnit.SECONDS);
+
+                    SshdSocketAddress allowedBound = sess.startLocalPortForwarding(
+                            new SshdSocketAddress("127.0.0.1", 0),
+                            new SshdSocketAddress("127.0.0.1", allowedPort));
+                    try (Socket fwdSock = new Socket("127.0.0.1", allowedBound.getPort())) {
+                        fwdSock.setSoTimeout(4000);
+                        BufferedWriter bw = new BufferedWriter(new OutputStreamWriter(fwdSock.getOutputStream(), StandardCharsets.UTF_8));
+                        BufferedReader br = new BufferedReader(new InputStreamReader(fwdSock.getInputStream(), StandardCharsets.UTF_8));
+                        bw.write("OK\n");
+                        bw.flush();
+                        assertEquals("ALLOWED:OK", br.readLine());
+                    } finally {
+                        sess.stopLocalPortForwarding(allowedBound);
+                    }
+
+                    SshdSocketAddress blockedBound = sess.startLocalPortForwarding(
+                            new SshdSocketAddress("127.0.0.1", 0),
+                            new SshdSocketAddress("127.0.0.1", blockedPort));
+                    try (Socket blockedSock = new Socket("127.0.0.1", blockedBound.getPort())) {
+                        blockedSock.setSoTimeout(2000);
+                        blockedSock.getOutputStream().write("NOPE\n".getBytes(StandardCharsets.UTF_8));
+                        blockedSock.getOutputStream().flush();
+                        int nextByte = -1;
+                        try {
+                            nextByte = blockedSock.getInputStream().read();
+                        } catch (IOException expected) {
+                            nextByte = -1;
+                        }
+                        assertEquals(-1, nextByte, "Disallowed PermitOpen target must fail / EOF");
+                    } finally {
+                        sess.stopLocalPortForwarding(blockedBound);
+                    }
+
+                    try (ChannelShell shell = sess.createShellChannel()) {
+                        ByteArrayOutputStream shellOut = new ByteArrayOutputStream();
+                        shell.setOut(shellOut);
+                        shell.setErr(shellOut);
+                        shell.open().verify(5, TimeUnit.SECONDS);
+                        shell.waitFor(EnumSet.of(ClientChannelEvent.CLOSED), 3000);
+                        String shellMsg = shellOut.toString(StandardCharsets.UTF_8);
+                        assertTrue(shellMsg.contains("PermitTTY=no"),
+                                "Expected PermitTTY=no rejection message, got: " + shellMsg);
+                    }
+                }
+            }
+
+            Thread.sleep(50);
+            Files.writeString(sshdConf,
+                    "AllowTcpForwarding=no\nPermitOpen=any\nPermitTTY=yes\n",
+                    StandardCharsets.UTF_8);
+            assertTrue(serviceManager.reloadIfChanged(),
+                    "Editing config/service/sshd.conf must trigger ServiceManager hot-reload");
+        }
+    }
+
+    @Test
+    void managesAccountConfServiceSwitchesMultiUserPermissionsAndHotReload() throws Exception {
+        MjtPaths.init(tempDir.toFile());
+        Files.createDirectories(tempDir.resolve("config/service"));
+        Path subRoot = tempDir.resolve("subroot");
+        Files.createDirectories(subRoot);
+        Files.writeString(tempDir.resolve("root_only.txt"), "top-secret", StandardCharsets.UTF_8);
+        Files.writeString(subRoot.resolve("hello.txt"), "hello-subroot", StandardCharsets.UTF_8);
+
+        int sshPort = findFreePort();
+        int ftpPort = findFreePort();
+        int passiveLow = findFreePort();
+        int passiveHigh = passiveLow + 8;
+
+        Files.writeString(tempDir.resolve("config/service.conf"),
+                "smart-multiplexer-route=false\n"
+                        + "ip=127.0.0.1\n"
+                        + "ssh-port=" + sshPort + "\nssh-shell-mode=host\n"
+                        + "sftp-port=auto\n"
+                        + "ftp-port=" + ftpPort + "\nftp-passive-ports=" + passiveLow + "-" + passiveHigh + "\n",
+                StandardCharsets.UTF_8);
+
+        Path accountConf = tempDir.resolve("config/service/account.conf");
+        Files.writeString(accountConf,
+                "ssh=true\n"
+                        + "sftp=true\n"
+                        + "ftp=true\n"
+                        + "username=mjt\n"
+                        + "password=MainSecret12\n"
+                        + "allow-ssh=true\nallow-sftp=true\nallow-ftp=true\n"
+                        + "read-only=false\nroot-dir=auto\n"
+                        + "user.root.password=RootSecret99\n"
+                        + "user.root.ssh=true\n"
+                        + "user.root.sftp=true\n"
+                        + "user.root.ftp=true\n"
+                        + "user.root.read-only=false\n"
+                        + "user.root.root-dir=subroot\n"
+                        + "user.sftp_only.password=OnlySftp11\n"
+                        + "user.sftp_only.ssh=false\n"
+                        + "user.sftp_only.sftp=true\n"
+                        + "user.sftp_only.ftp=false\n"
+                        + "user.sftp_only.read-only=true\n"
+                        + "user.sftp_only.root-dir=auto\n",
+                StandardCharsets.UTF_8);
+
+        serviceManager = new ServiceManager();
+        serviceManager.start();
+
+        try (SshClient client = SshClient.setUpDefaultClient()) {
+            client.start();
+
+            // 1. Extra user 'root' can log in via SSH and sees custom 'subroot' in SFTP
+            try (ClientSession rootSess = client.connect("root", "127.0.0.1", sshPort)
+                    .verify(5, TimeUnit.SECONDS).getSession()) {
+                rootSess.addPasswordIdentity("RootSecret99");
+                rootSess.auth().verify(5, TimeUnit.SECONDS);
+
+                try (SftpClient rootSftp = SftpClientFactory.instance().createSftpClient(rootSess)) {
+                    try (var in = rootSftp.read("hello.txt")) {
+                        assertEquals("hello-subroot", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                    }
+                    try (var out = rootSftp.write("created_by_root.txt")) {
+                        out.write("ok".getBytes(StandardCharsets.UTF_8));
+                    }
+                    assertTrue(Files.isRegularFile(subRoot.resolve("created_by_root.txt")));
+                }
+            }
+
+            // 2. 'sftp_only' user can read over SFTP, cannot write (read-only), and cannot open SSH shell
+            try (ClientSession sftpOnlySess = client.connect("sftp_only", "127.0.0.1", sshPort)
+                    .verify(5, TimeUnit.SECONDS).getSession()) {
+                sftpOnlySess.addPasswordIdentity("OnlySftp11");
+                sftpOnlySess.auth().verify(5, TimeUnit.SECONDS);
+
+                try (SftpClient roSftp = SftpClientFactory.instance().createSftpClient(sftpOnlySess)) {
+                    try (var in = roSftp.read("root_only.txt")) {
+                        assertEquals("top-secret", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                    }
+                    assertThrows(IOException.class, () -> {
+                        try (var out = roSftp.write("blocked_ro.txt")) {
+                            out.write("nope".getBytes(StandardCharsets.UTF_8));
+                        }
+                    });
+                }
+
+                try (ChannelShell deniedShell = sftpOnlySess.createShellChannel()) {
+                    ByteArrayOutputStream shellOut = new ByteArrayOutputStream();
+                    deniedShell.setOut(shellOut);
+                    deniedShell.setErr(shellOut);
+                    deniedShell.open().verify(5, TimeUnit.SECONDS);
+                    deniedShell.waitFor(EnumSet.of(ClientChannelEvent.CLOSED), 3000);
+                    String text = shellOut.toString(StandardCharsets.UTF_8);
+                    assertTrue(text.contains("account.conf"), "Expected SSH denial referencing account.conf, got: " + text);
+                }
+            }
+        }
+
+        // 3. FTP allows 'root' inside subroot and rejects 'sftp_only'
+        verifyFtpLoginAndList(ftpPort, "root", "RootSecret99", "hello.txt");
+
+        // 4. Editing account.conf toggles & hot-reloading updates ServiceManager
+        Thread.sleep(50);
+        Files.writeString(accountConf,
+                "ssh=false\nsftp=true\nftp=false\nusername=mjt\npassword=MainSecret12\n",
+                StandardCharsets.UTF_8);
+        assertTrue(serviceManager.reloadIfChanged(), "Editing account.conf must trigger hot-reload");
+        assertFalse(ServiceConfigManager.load(ServiceType.SSH).isEnabled());
+        assertTrue(ServiceConfigManager.load(ServiceType.SFTP).isEnabled());
+        assertFalse(ServiceConfigManager.load(ServiceType.FTP).isEnabled());
     }
 
     private static int findFreePort() throws IOException {

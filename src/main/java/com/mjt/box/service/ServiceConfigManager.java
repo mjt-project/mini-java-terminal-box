@@ -3,6 +3,11 @@ package com.mjt.box.service;
 import com.mjt.box.config.MjtPaths;
 import com.mjt.box.engine.ProotOrchestrator;
 import com.mjt.box.i18n.I18n;
+import com.mjt.box.service.DaemonConfigs.AccountDirectoryConfig;
+import com.mjt.box.service.DaemonConfigs.AccountEntry;
+import com.mjt.box.service.DaemonConfigs.FtpDaemonConfig;
+import com.mjt.box.service.DaemonConfigs.SftpDaemonConfig;
+import com.mjt.box.service.DaemonConfigs.SshdDaemonConfig;
 import com.mjt.box.ui.OutputLogger;
 
 import java.io.File;
@@ -14,6 +19,8 @@ import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -21,15 +28,20 @@ import java.util.Properties;
 import java.util.Set;
 
 /**
- * Quản lý cấu hình dịch vụ tích hợp (SSH / SFTP / FTP) tại config/service.conf.
- * Tự động di chuyển nếu phát hiện cấu hình cũ tại config/server.conf hoặc config/service/.
+ * Manages built-in SSH / SFTP / FTP configuration across {@code config/service.conf}
+ * and per-daemon/account files inside {@code config/service/}.
  */
 public class ServiceConfigManager {
 
     public static final String CONFIG_DIR = "config";
     public static final String SERVICE_CONFIG_FILE = "config/service.conf";
     public static final String SERVER_CONFIG_FILE = SERVICE_CONFIG_FILE;
-    private static final String LEGACY_SERVICE_DIR = "config/service";
+    public static final String SERVICE_DIR = "config/service";
+    public static final String ACCOUNT_CONFIG_FILE = "config/service/account.conf";
+    public static final String SSHD_CONFIG_FILE = "config/service/sshd.conf";
+    public static final String SFTP_CONFIG_FILE = "config/service/sftp.conf";
+    public static final String FTP_CONFIG_FILE = "config/service/ftp.conf";
+    private static final String LEGACY_SERVICE_DIR = SERVICE_DIR;
 
     private static final String PASSWORD_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789";
     private static final int DEFAULT_PASSWORD_LENGTH = 12;
@@ -49,6 +61,74 @@ public class ServiceConfigManager {
                     && !tryMigrateLegacyServiceDir(serviceFile)) {
                 createDefaultServiceConfig(serviceFile);
             }
+        }
+        ensureDaemonConfigsLayout();
+    }
+
+    /**
+     * Ensures {@code config/service/sshd.conf}, {@code sftp.conf}, and {@code ftp.conf} exist.
+     */
+    public static void ensureDaemonConfigsLayout() {
+        File serviceDir = MjtPaths.resolve(SERVICE_DIR);
+        if (!serviceDir.exists()) {
+            serviceDir.mkdirs();
+        }
+        ensureAccountConfigFile(MjtPaths.resolve(ACCOUNT_CONFIG_FILE));
+        ensureDaemonFile(MjtPaths.resolve(SSHD_CONFIG_FILE), buildDefaultSshdContent());
+        ensureDaemonFile(MjtPaths.resolve(SFTP_CONFIG_FILE), buildDefaultSftpContent());
+        ensureDaemonFile(MjtPaths.resolve(FTP_CONFIG_FILE), buildDefaultFtpContent());
+    }
+
+    private static void ensureAccountConfigFile(File accountFile) {
+        if (accountFile.exists()) {
+            return;
+        }
+        Properties svcProps = loadProperties(resolveServiceConfigFile());
+        boolean sshOn = getBoolean(svcProps, true, "ssh-enable", "ssh-enabled", "ssh");
+        boolean sftpOn = getBoolean(svcProps, true, "sftp-enable", "sftp-enabled", "sftp");
+        boolean ftpOn = getBoolean(svcProps, false, "ftp-enable", "ftp-enabled", "ftp", "fpt");
+        String user = getString(svcProps, "mjt",
+                "username", "user",
+                "ssh-username", "ssh-user",
+                "sftp-username", "sftp-user",
+                "ftp-username", "ftp-user");
+        if (user.isEmpty()) {
+            user = "mjt";
+        }
+        String pass = nonEmptyOrGenerate(getString(svcProps, "",
+                "password", "pass",
+                "ssh-password", "ssh-pass",
+                "sftp-password", "sftp-pass",
+                "ftp-password", "ftp-pass"));
+        String authKeys = getString(svcProps, "",
+                "ssh-authorized-keys-file", "sftp-authorized-keys-file", "authorized-keys-file", "authorized-keys");
+
+        String content = I18n.t("svc_cfg.daemon.account_template",
+                sshOn, sftpOn, ftpOn, user, pass, authKeys);
+        try {
+            if (accountFile.getParentFile() != null && !accountFile.getParentFile().exists()) {
+                accountFile.getParentFile().mkdirs();
+            }
+            Files.writeString(accountFile.toPath(), content, StandardCharsets.UTF_8);
+            OutputLogger.success(I18n.t("svc_cfg.account_created",
+                    accountFile.getPath(), sshOn, sftpOn, ftpOn, user));
+        } catch (IOException e) {
+            OutputLogger.error(I18n.t("svc_cfg.write_err", accountFile.getPath(), e.getMessage()));
+        }
+    }
+
+    private static void ensureDaemonFile(File file, String defaultContent) {
+        if (file.exists()) {
+            return;
+        }
+        try {
+            if (file.getParentFile() != null && !file.getParentFile().exists()) {
+                file.getParentFile().mkdirs();
+            }
+            Files.writeString(file.toPath(), defaultContent, StandardCharsets.UTF_8);
+            OutputLogger.success(I18n.t("svc_cfg.daemon_created", file.getPath()));
+        } catch (IOException e) {
+            OutputLogger.error(I18n.t("svc_cfg.write_err", file.getPath(), e.getMessage()));
         }
     }
 
@@ -76,10 +156,14 @@ public class ServiceConfigManager {
 
     public static Map<ServiceType, ServiceConfig> loadAll() {
         ensureConfigLayout();
-        Properties props = loadProperties(resolveServerConfigFile());
+        Properties svcProps = loadProperties(resolveServerConfigFile());
+        AccountDirectoryConfig accountCfg = loadAccountConfig(svcProps);
+        SshdDaemonConfig sshdCfg = loadSshdDaemonConfig();
+        SftpDaemonConfig sftpCfg = loadSftpDaemonConfig();
+        FtpDaemonConfig ftpCfg = loadFtpDaemonConfig();
         Map<ServiceType, ServiceConfig> result = new EnumMap<>(ServiceType.class);
         for (ServiceType type : ServiceType.values()) {
-            result.put(type, buildServiceConfig(type, props));
+            result.put(type, buildServiceConfig(type, svcProps, accountCfg, sshdCfg, sftpCfg, ftpCfg));
         }
         return result;
     }
@@ -88,12 +172,214 @@ public class ServiceConfigManager {
         return loadAll().get(type);
     }
 
+    public static AccountDirectoryConfig loadAccountConfig() {
+        return loadAccountConfig(loadProperties(resolveServerConfigFile()));
+    }
+
+    private static AccountDirectoryConfig loadAccountConfig(Properties svcProps) {
+        File accountFile = MjtPaths.resolve(ACCOUNT_CONFIG_FILE);
+        Properties accRawProps = loadProperties(accountFile);
+        Map<String, String> m = normalizeMap(accRawProps);
+
+        boolean fallbackSsh = getBoolean(svcProps, true, "ssh-enable", "ssh-enabled", "ssh");
+        boolean fallbackSftp = getBoolean(svcProps, true, "sftp-enable", "sftp-enabled", "sftp");
+        boolean fallbackFtp = getBoolean(svcProps, false, "ftp-enable", "ftp-enabled", "ftp", "fpt");
+
+        Boolean sshParsed = firstNonNullBool(m, "ssh", "sshenable", "sshenabled");
+        Boolean sftpParsed = firstNonNullBool(m, "sftp", "sftpenable", "sftpenabled");
+        Boolean ftpParsed = firstNonNullBool(m, "ftp", "ftpenable", "ftpenabled", "fpt");
+
+        boolean sshEnabled = sshParsed != null ? sshParsed : fallbackSsh;
+        boolean sftpEnabled = sftpParsed != null ? sftpParsed : fallbackSftp;
+        boolean ftpEnabled = ftpParsed != null ? ftpParsed : fallbackFtp;
+
+        String fallbackUser = getString(svcProps, "mjt",
+                "username", "user",
+                "ssh-username", "ssh-user",
+                "sftp-username", "sftp-user",
+                "ftp-username", "ftp-user");
+        if (fallbackUser.isEmpty()) {
+            fallbackUser = "mjt";
+        }
+        String fallbackPass = getString(svcProps, "",
+                "password", "pass",
+                "ssh-password", "ssh-pass",
+                "sftp-password", "sftp-pass",
+                "ftp-password", "ftp-pass");
+        String fallbackAuthKeys = getString(svcProps, "",
+                "ssh-authorized-keys-file", "sftp-authorized-keys-file", "authorized-keys-file", "authorized-keys");
+        String fallbackRootDir = getString(svcProps, "auto", "root-dir", "home-dir");
+        boolean fallbackReadOnly = getBoolean(svcProps, false, "read-only", "readonly");
+        String fallbackShellMode = getString(svcProps, "auto", "ssh-shell-mode", "shell-mode");
+
+        String primaryUser = getNormStr(m, "username", getNormStr(m, "user", fallbackUser));
+        if (primaryUser.isEmpty()) {
+            primaryUser = "mjt";
+        }
+        String primaryPass = getNormRaw(m, "password", getNormRaw(m, "pass", fallbackPass));
+        boolean primarySsh = firstNonNullBoolOrDefault(m, true, "allowssh", "primaryssh");
+        boolean primarySftp = firstNonNullBoolOrDefault(m, true, "allowsftp", "primarysftp");
+        boolean primaryFtp = firstNonNullBoolOrDefault(m, true, "allowftp", "primaryftp");
+        boolean primaryRo = firstNonNullBoolOrDefault(m, fallbackReadOnly, "readonly", "primaryreadonly");
+        String primaryRoot = getNormStr(m, "rootdir", getNormStr(m, "homedir", fallbackRootDir));
+        String primaryAuthKeys = getNormStr(m, "authorizedkeysfile", getNormStr(m, "authorizedkeys", fallbackAuthKeys));
+        String primaryShellMode = getNormStr(m, "shellmode", fallbackShellMode);
+
+        List<AccountEntry> accounts = new ArrayList<>();
+        accounts.add(new AccountEntry(
+                primaryUser, primaryPass,
+                primarySsh, primarySftp, primaryFtp,
+                primaryRo, primaryRoot, primaryAuthKeys, primaryShellMode));
+
+        // Parse extra multi-account sections: user.<id>.<field> or account.<id>.<field>
+        Map<String, Map<String, String>> extraGroups = new LinkedHashMap<>();
+        for (String key : accRawProps.stringPropertyNames()) {
+            String trimmedKey = key.trim();
+            String lowerKey = trimmedKey.toLowerCase(Locale.ROOT);
+            String remainder = null;
+            if (lowerKey.startsWith("user.")) {
+                remainder = trimmedKey.substring(5);
+            } else if (lowerKey.startsWith("account.")) {
+                remainder = trimmedKey.substring(8);
+            }
+            if (remainder == null) {
+                continue;
+            }
+            int dot = remainder.indexOf('.');
+            if (dot <= 0 || dot >= remainder.length() - 1) {
+                continue;
+            }
+            String userId = remainder.substring(0, dot).trim();
+            String field = remainder.substring(dot + 1).replace("-", "").replace("_", "").toLowerCase(Locale.ROOT);
+            extraGroups.computeIfAbsent(userId, k -> new HashMap<>())
+                    .put(field, accRawProps.getProperty(key, ""));
+        }
+
+        for (Map.Entry<String, Map<String, String>> entry : extraGroups.entrySet()) {
+            Map<String, String> uMap = entry.getValue();
+            String uName = getNormStr(uMap, "username", getNormStr(uMap, "user", entry.getKey()));
+            String uPass = getNormRaw(uMap, "password", getNormRaw(uMap, "pass", ""));
+            String uAuthKeys = getNormStr(uMap, "authorizedkeysfile", getNormStr(uMap, "authorizedkeys", ""));
+            if (uName.isEmpty() || (uPass.isEmpty() && uAuthKeys.isEmpty())) {
+                continue;
+            }
+            boolean uSsh = firstNonNullBoolOrDefault(uMap, true, "ssh", "allowssh", "enabled");
+            boolean uSftp = firstNonNullBoolOrDefault(uMap, true, "sftp", "allowsftp", "enabled");
+            boolean uFtp = firstNonNullBoolOrDefault(uMap, true, "ftp", "allowftp", "enabled");
+            boolean uRo = firstNonNullBoolOrDefault(uMap, false, "readonly");
+            String uRoot = getNormStr(uMap, "rootdir", getNormStr(uMap, "homedir", "auto"));
+            String uShell = getNormStr(uMap, "shellmode", "auto");
+            accounts.add(new AccountEntry(uName, uPass, uSsh, uSftp, uFtp, uRo, uRoot, uAuthKeys, uShell));
+        }
+
+        return new AccountDirectoryConfig(sshEnabled, sftpEnabled, ftpEnabled, accounts);
+    }
+
+    public static SshdDaemonConfig loadSshdDaemonConfig() {
+        Map<String, String> m = loadNormalizedProperties(MjtPaths.resolve(SSHD_CONFIG_FILE));
+        SshdDaemonConfig def = SshdDaemonConfig.defaults();
+        return new SshdDaemonConfig(
+                getNormStr(m, "allowtcpforwarding", def.getAllowTcpForwarding()),
+                getNormStr(m, "permitopen", def.getPermitOpen()),
+                getNormStr(m, "gatewayports", def.getGatewayPorts()),
+                getNormBool(m, "allowagentforwarding", def.isAllowAgentForwarding()),
+                getNormBool(m, "allowx11forwarding", def.isAllowX11Forwarding()),
+                getNormStr(m, "x11bindhost", def.getX11BindHost()),
+                getNormNonNegInt(m, "x11displayoffset", def.getX11DisplayOffset()),
+                getNormPositiveInt(m, "x11maxdisplays", def.getX11MaxDisplays()),
+                getNormBool(m, "passwordauthentication", def.isPasswordAuthentication()),
+                getNormBool(m, "pubkeyauthentication", def.isPubkeyAuthentication()),
+                getNormStr(m, "authorizedkeysfile", def.getAuthorizedKeysFile()),
+                getNormStr(m, "preferredauthentications", def.getPreferredAuthentications()),
+                getNormPositiveInt(m, "maxauthtries", def.getMaxAuthTries()),
+                getNormNonNegInt(m, "logingracetime", def.getLoginGraceTimeSec()),
+                getNormBool(m, "permittty", def.isPermitTty()),
+                getNormBool(m, "permitexec", def.isPermitExec()),
+                getNormStr(m, "shellmode", def.getShellModeOverride()),
+                getNormStr(m, "hostname", def.getHostnameOverride()),
+                getNormStr(m, "promptsymbol", def.getPromptSymbolOverride()),
+                getNormNonNegInt(m, "maxsessions", def.getMaxSessionsOverride()),
+                getNormNonNegInt(m, "maxconcurrentchannels", def.getMaxConcurrentChannels()),
+                getNormNonNegInt(m, "clientaliveinterval", def.getClientAliveIntervalSec()),
+                getNormPositiveInt(m, "clientalivecountmax", def.getClientAliveCountMax()),
+                getNormNonNegInt(m, "idletimeout", def.getIdleTimeoutSec()),
+                getNormPositiveInt(m, "channelopentimeout", def.getChannelOpenTimeoutSec()),
+                getNormPositiveInt(m, "commandexittimeout", def.getCommandExitTimeoutSec()),
+                getNormBool(m, "tcpnodelay", def.isTcpNoDelay()),
+                getNormBool(m, "socketkeepalive", def.isSocketKeepAlive()),
+                getNormNonNegInt(m, "nioworkers", def.getNioWorkers()),
+                getNormPositiveLong(m, "windowsize", def.getWindowSize()),
+                getNormPositiveLong(m, "maxpacketsize", def.getMaxPacketSize()),
+                getNormPositiveInt(m, "forwarderbuffersize", def.getForwarderBufferSize()),
+                getNormStr(m, "hostkeyalgorithm", def.getHostKeyAlgorithm()),
+                getNormNonNegInt(m, "hostkeysize", def.getHostKeySize()),
+                getNormStr(m, "hostkeyfile", def.getHostKeyFile()),
+                getNormStr(m, "serveridentification", def.getServerIdentification()),
+                getNormRaw(m, "welcomebanner", def.getWelcomeBanner()),
+                getNormBool(m, "showshellbanner", def.isShowShellBanner())
+        );
+    }
+
+    public static SftpDaemonConfig loadSftpDaemonConfig() {
+        Map<String, String> m = loadNormalizedProperties(MjtPaths.resolve(SFTP_CONFIG_FILE));
+        SftpDaemonConfig def = SftpDaemonConfig.defaults();
+        String verRaw = getNormStr(m, "sftpversion", "auto");
+        int sftpVersion = "auto".equalsIgnoreCase(verRaw) ? 0 : parseSafePositiveInt(verRaw, 0);
+        return new SftpDaemonConfig(
+                sftpVersion,
+                getNormBool(m, "autofollowlinks", def.isAutoFollowLinks()),
+                getNormPositiveInt(m, "maxopenhandlespersession", def.getMaxOpenHandlesPerSession()),
+                getNormPositiveInt(m, "maxreaddatapacketlength", def.getMaxReadDataPacketLength()),
+                getNormPositiveInt(m, "maxwritedatapacketlength", def.getMaxWriteDataPacketLength()),
+                getNormPositiveInt(m, "readbuffersize", def.getReadBufferSize()),
+                getNormPositiveInt(m, "writebuffersize", def.getWriteBufferSize()),
+                getNormPositiveInt(m, "writechunksize", def.getWriteChunkSize()),
+                getNormPositiveInt(m, "copybufsize", def.getCopyBufSize()),
+                getNormPositiveInt(m, "maxreaddirdatasize", def.getMaxReaddirDataSize()),
+                getNormNonNegInt(m, "poolsize", def.getPoolSize()),
+                getNormStr(m, "namedecodingcharset", def.getNameDecodingCharset()),
+                getNormStr(m, "rootdir", def.getRootDirOverride()),
+                getNormNullableBool(m, "readonly"),
+                getNormNonNegInt(m, "maxsessions", def.getMaxSessionsOverride()),
+                getNormStr(m, "authorizedkeysfile", def.getAuthorizedKeysFileOverride())
+        );
+    }
+
+    public static FtpDaemonConfig loadFtpDaemonConfig() {
+        Map<String, String> m = loadNormalizedProperties(MjtPaths.resolve(FTP_CONFIG_FILE));
+        FtpDaemonConfig def = FtpDaemonConfig.defaults();
+        return new FtpDaemonConfig(
+                getNormNonNegInt(m, "maxlogins", def.getMaxLogins()),
+                getNormPositiveInt(m, "maxthreads", def.getMaxThreads()),
+                getNormPositiveInt(m, "maxloginfailures", def.getMaxLoginFailures()),
+                getNormNonNegInt(m, "loginfailuredelayms", def.getLoginFailureDelayMs()),
+                getNormNonNegInt(m, "maxanonymouslogins", def.getMaxAnonymousLogins()),
+                getNormNonNegInt(m, "idletimeoutsec", def.getIdleTimeoutSec()),
+                getNormNonNegInt(m, "dataidletimeoutsec", def.getDataIdleTimeoutSec()),
+                getNormBool(m, "activeenabled", def.isActiveEnabled()),
+                getNormBool(m, "passiveipcheck", def.isPassiveIpCheck()),
+                getNormStr(m, "passiveports", def.getPassivePortsOverride()),
+                getNormStr(m, "passiveexternaladdress", def.getPassiveExternalAddressOverride()),
+                getNormNullableBool(m, "allowanonymous"),
+                getNormStr(m, "rootdir", def.getRootDirOverride()),
+                getNormNullableBool(m, "readonly")
+        );
+    }
+
     /**
-     * Tạo chữ ký thời gian + kích thước của config/server.conf để phục vụ Hot-Reload.
+     * Generates a combined modification fingerprint across {@code config/service.conf}
+     * and {@code config/service/*} for Hot-Reload.
      */
     public static String computeFingerprint() {
-        File f = resolveServerConfigFile();
-        return (f.exists() ? f.lastModified() : -1) + ":" + (f.exists() ? f.length() : -1);
+        return fileStamp(resolveServerConfigFile()) + "|"
+                + fileStamp(MjtPaths.resolve(ACCOUNT_CONFIG_FILE)) + "|"
+                + fileStamp(MjtPaths.resolve(SSHD_CONFIG_FILE)) + "|"
+                + fileStamp(MjtPaths.resolve(SFTP_CONFIG_FILE)) + "|"
+                + fileStamp(MjtPaths.resolve(FTP_CONFIG_FILE));
+    }
+
+    private static String fileStamp(File f) {
+        return (f != null && f.exists()) ? (f.lastModified() + ":" + f.length()) : "-1:-1";
     }
 
     /**
@@ -101,6 +387,11 @@ public class ServiceConfigManager {
      */
     public static Path resolveRootPath(ServiceConfig cfg) {
         String raw = cfg != null ? cfg.getRootDir() : "auto";
+        String label = cfg != null ? cfg.getType().getId().toUpperCase(Locale.ROOT) : "SERVICE";
+        return resolveRootPath(raw, label);
+    }
+
+    public static Path resolveRootPath(String raw, String label) {
         if (raw == null || raw.isEmpty()
                 || "auto".equalsIgnoreCase(raw)
                 || "workspace".equalsIgnoreCase(raw)) {
@@ -123,8 +414,7 @@ public class ServiceConfigManager {
         if (custom.isDirectory()) {
             return custom.toPath().toAbsolutePath().normalize();
         }
-        OutputLogger.warning(I18n.t("svc_cfg.invalid_root",
-                raw, cfg.getType().getId().toUpperCase(Locale.ROOT)));
+        OutputLogger.warning(I18n.t("svc_cfg.invalid_root", raw, label));
         return MjtPaths.getBaseDir().toPath().toAbsolutePath().normalize();
     }
 
@@ -163,31 +453,53 @@ public class ServiceConfigManager {
         return props;
     }
 
-    private static ServiceConfig buildServiceConfig(ServiceType type, Properties props) {
+    private static ServiceConfig buildServiceConfig(ServiceType type, Properties props,
+                                                    AccountDirectoryConfig accountCfg,
+                                                    SshdDaemonConfig sshdCfg, SftpDaemonConfig sftpCfg,
+                                                    FtpDaemonConfig ftpCfg) {
         String p = type.getId();
-        boolean enabled = getBoolean(props, true,
-                p + "-enable", p + "-enabled");
+        boolean enabled;
+        if (accountCfg != null) {
+            switch (type) {
+                case SSH:
+                    enabled = accountCfg.isSshEnabled();
+                    break;
+                case SFTP:
+                    enabled = accountCfg.isSftpEnabled();
+                    break;
+                case FTP:
+                default:
+                    enabled = accountCfg.isFtpEnabled();
+                    break;
+            }
+        } else {
+            boolean defaultEnable = (type != ServiceType.FTP);
+            enabled = getBoolean(props, defaultEnable, p + "-enable", p + "-enabled", p);
+        }
 
         boolean globalRoute = getBoolean(props, true,
                 "smart-multiplexer-route", "smartplex-route", "mjt-box-route", "multiplex-route");
         boolean smartPlexRoute = getBoolean(props, globalRoute,
                 p + "-smart-multiplexer-route", p + "-smartplex-route", p + "-mjt-box-route", p + "-multiplex-route");
 
-        String unifiedUser = getString(props, "",
-                "username", "user",
-                "ssh-username", "ssh-user",
-                "sftp-username", "sftp-user",
-                "ftp-username", "ftp-user");
-        if (unifiedUser.isEmpty()) {
-            unifiedUser = "mjt";
+        AccountEntry primaryAcc = accountCfg != null ? accountCfg.getPrimaryAccount() : null;
+        String username = primaryAcc != null && !primaryAcc.getUsername().isEmpty()
+                ? primaryAcc.getUsername()
+                : getString(props, "mjt",
+                        "username", "user",
+                        "ssh-username", "ssh-user",
+                        "sftp-username", "sftp-user",
+                        "ftp-username", "ftp-user");
+        if (username.isEmpty()) {
+            username = "mjt";
         }
-        String unifiedPass = getString(props, "",
-                "password", "pass",
-                "ssh-password", "ssh-pass",
-                "sftp-password", "sftp-pass",
-                "ftp-password", "ftp-pass");
-        String username = unifiedUser;
-        String password = unifiedPass;
+        String password = primaryAcc != null && !primaryAcc.getPassword().isEmpty()
+                ? primaryAcc.getPassword()
+                : getString(props, "",
+                        "password", "pass",
+                        "ssh-password", "ssh-pass",
+                        "sftp-password", "sftp-pass",
+                        "ftp-password", "ftp-pass");
 
         String globalIp = getString(props, "127.0.0.1", "ip", "bind-ip", "host");
         String ip = getString(props, globalIp,
@@ -206,20 +518,69 @@ public class ServiceConfigManager {
         int maxSessions = getNonNegativeInt(props, 0,
                 p + "-max-sessions", "max-sessions");
 
-        String rootDir = getString(props, getString(props, "auto", "root-dir", "home-dir"),
-                p + "-root-dir", p + "-home-dir");
-        boolean readOnly = getBoolean(props, getBoolean(props, false, "read-only", "readonly"),
+        String accRootDir = primaryAcc != null ? primaryAcc.getRootDir() : "auto";
+        String rootDir = getString(props, accRootDir, p + "-root-dir", p + "-home-dir", "root-dir", "home-dir");
+        boolean accRo = primaryAcc != null && primaryAcc.isReadOnly();
+        boolean readOnly = getBoolean(props, getBoolean(props, accRo, "read-only", "readonly"),
                 p + "-read-only", p + "-readonly");
-        String shellMode = getString(props, "auto",
-                p + "-shell-mode", "shell-mode");
-        String authorizedKeysFile = getString(props, getString(props, "", "authorized-keys-file", "authorized-keys"),
-                p + "-authorized-keys-file", p + "-authorized-keys");
+        String accShellMode = primaryAcc != null ? primaryAcc.getShellMode() : "auto";
+        String shellMode = getString(props, accShellMode, p + "-shell-mode", "shell-mode");
+        String accAuthKeys = primaryAcc != null ? primaryAcc.getAuthorizedKeysFile() : "";
+        String authorizedKeysFile = getString(props, accAuthKeys,
+                p + "-authorized-keys-file", p + "-authorized-keys", "authorized-keys-file", "authorized-keys");
         String passivePorts = getString(props, "auto",
                 p + "-passive-ports", "passive-ports");
         String passiveExternalAddress = getString(props, "",
                 p + "-passive-external-address", p + "-passive-external-ip", "passive-external-address");
         boolean allowAnonymous = getBoolean(props, false,
                 p + "-allow-anonymous", "allow-anonymous");
+
+        if (type == ServiceType.SSH && sshdCfg != null) {
+            if (!sshdCfg.getShellModeOverride().isEmpty() && !"auto".equals(sshdCfg.getShellModeOverride())) {
+                shellMode = sshdCfg.getShellModeOverride();
+            }
+            if (!sshdCfg.getHostnameOverride().isEmpty()) {
+                displayHost = sshdCfg.getHostnameOverride();
+            }
+            if (!sshdCfg.getPromptSymbolOverride().isEmpty() && !"auto".equalsIgnoreCase(sshdCfg.getPromptSymbolOverride())) {
+                promptSymbol = sshdCfg.getPromptSymbolOverride();
+            }
+            if (!sshdCfg.getAuthorizedKeysFile().isEmpty()) {
+                authorizedKeysFile = sshdCfg.getAuthorizedKeysFile();
+            }
+            if (sshdCfg.getMaxSessionsOverride() > 0) {
+                maxSessions = sshdCfg.getMaxSessionsOverride();
+            }
+        } else if (type == ServiceType.SFTP && sftpCfg != null) {
+            if (!sftpCfg.getRootDirOverride().isEmpty()) {
+                rootDir = sftpCfg.getRootDirOverride();
+            }
+            if (sftpCfg.getReadOnlyOverride() != null) {
+                readOnly = sftpCfg.getReadOnlyOverride();
+            }
+            if (!sftpCfg.getAuthorizedKeysFileOverride().isEmpty()) {
+                authorizedKeysFile = sftpCfg.getAuthorizedKeysFileOverride();
+            }
+            if (sftpCfg.getMaxSessionsOverride() > 0) {
+                maxSessions = sftpCfg.getMaxSessionsOverride();
+            }
+        } else if (type == ServiceType.FTP && ftpCfg != null) {
+            if (!ftpCfg.getRootDirOverride().isEmpty()) {
+                rootDir = ftpCfg.getRootDirOverride();
+            }
+            if (ftpCfg.getReadOnlyOverride() != null) {
+                readOnly = ftpCfg.getReadOnlyOverride();
+            }
+            if (!ftpCfg.getPassivePortsOverride().isEmpty()) {
+                passivePorts = ftpCfg.getPassivePortsOverride();
+            }
+            if (!ftpCfg.getPassiveExternalAddressOverride().isEmpty()) {
+                passiveExternalAddress = ftpCfg.getPassiveExternalAddressOverride();
+            }
+            if (ftpCfg.getAllowAnonymousOverride() != null) {
+                allowAnonymous = ftpCfg.getAllowAnonymousOverride();
+            }
+        }
 
         return new ServiceConfig(
                 type, enabled, smartPlexRoute, username, password, ip,
@@ -425,9 +786,7 @@ public class ServiceConfigManager {
     }
 
     private static void createDefaultServiceConfig(File file) {
-        String content = buildServiceConfigContent(
-                true, true, true,
-                "mjt", generateSecurePassword(),
+        String content = buildServiceNetworkConfigContent(
                 true, "127.0.0.1", "", 0,
                 "auto", "auto", "", "", "", "",
                 "auto", "auto", false, "", "", "",
@@ -442,6 +801,54 @@ public class ServiceConfigManager {
         } catch (IOException e) {
             OutputLogger.error(I18n.t("svc_cfg.write_err", file.getPath(), e.getMessage()));
         }
+    }
+
+    private static String buildServiceNetworkConfigContent(
+            boolean smartPlexRoute, String ip, String hostname, int maxSessions,
+            String sshPort, String sshShellMode,
+            String sshRouteOverride, String sshIpOverride, String sshHostnameOverride, String sshAuthKeys,
+            String sftpPort, String sftpRootDir,
+            boolean sftpReadOnly, String sftpRouteOverride, String sftpIpOverride, String sftpAuthKeys,
+            String ftpPort, String ftpRootDir,
+            boolean ftpReadOnly, String ftpPassivePorts, String ftpPassiveExternalIp,
+            boolean ftpAllowAnon, String ftpRouteOverride, String ftpIpOverride) {
+
+        return I18n.t("svc_cfg.comments.header")
+                + I18n.t("svc_cfg.comments.net")
+                + "smart-multiplexer-route=" + smartPlexRoute + "\n\n"
+                + I18n.t("svc_cfg.comments.ip")
+                + "ip=" + ip + "\n\n"
+                + I18n.t("svc_cfg.comments.hostname")
+                + "hostname=" + hostname + "\n\n"
+                + I18n.t("svc_cfg.comments.max_sessions")
+                + "max-sessions=" + maxSessions + "\n\n"
+                + I18n.t("svc_cfg.comments.ssh_hdr")
+                + "ssh-port=" + sshPort + "\n"
+                + I18n.t("svc_cfg.comments.shell_mode")
+                + "ssh-shell-mode=" + sshShellMode + "\n"
+                + I18n.t("svc_cfg.comments.ssh_override")
+                + "ssh-smart-multiplexer-route=" + sshRouteOverride + "\n"
+                + "ssh-ip=" + sshIpOverride + "\n"
+                + "ssh-hostname=" + sshHostnameOverride + "\n"
+                + "ssh-authorized-keys-file=" + sshAuthKeys + "\n\n"
+                + I18n.t("svc_cfg.comments.sftp_hdr")
+                + "sftp-port=" + sftpPort + "\n"
+                + I18n.t("svc_cfg.comments.sftp_root")
+                + "sftp-root-dir=" + sftpRootDir + "\n"
+                + "sftp-read-only=" + sftpReadOnly + "\n"
+                + "sftp-smart-multiplexer-route=" + sftpRouteOverride + "\n"
+                + "sftp-ip=" + sftpIpOverride + "\n"
+                + "sftp-authorized-keys-file=" + sftpAuthKeys + "\n\n"
+                + I18n.t("svc_cfg.comments.ftp_hdr")
+                + "ftp-port=" + ftpPort + "\n"
+                + "ftp-root-dir=" + ftpRootDir + "\n"
+                + "ftp-read-only=" + ftpReadOnly + "\n"
+                + I18n.t("svc_cfg.comments.ftp_passive")
+                + "ftp-passive-ports=" + ftpPassivePorts + "\n"
+                + "ftp-passive-external-address=" + ftpPassiveExternalIp + "\n"
+                + "ftp-allow-anonymous=" + ftpAllowAnon + "\n"
+                + "ftp-smart-multiplexer-route=" + ftpRouteOverride + "\n"
+                + "ftp-ip=" + ftpIpOverride + "\n";
     }
 
     private static String buildServiceConfigContent(
@@ -498,6 +905,191 @@ public class ServiceConfigManager {
                 + "ftp-allow-anonymous=" + ftpAllowAnon + "\n"
                 + "ftp-smart-multiplexer-route=" + ftpRouteOverride + "\n"
                 + "ftp-ip=" + ftpIpOverride + "\n";
+    }
+
+    private static String buildDefaultSshdContent() {
+        SshdDaemonConfig d = SshdDaemonConfig.defaults();
+        return I18n.t("svc_cfg.daemon.sshd_template",
+                d.getAllowTcpForwarding(),
+                d.getPermitOpen(),
+                d.getGatewayPorts(),
+                d.isAllowAgentForwarding() ? "yes" : "no",
+                d.isAllowX11Forwarding() ? "yes" : "no",
+                d.getX11BindHost(),
+                d.getX11DisplayOffset(),
+                d.getX11MaxDisplays(),
+                d.isPasswordAuthentication() ? "yes" : "no",
+                d.isPubkeyAuthentication() ? "yes" : "no",
+                d.getAuthorizedKeysFile(),
+                d.getPreferredAuthentications(),
+                d.getMaxAuthTries(),
+                d.getLoginGraceTimeSec(),
+                d.isPermitTty() ? "yes" : "no",
+                d.isPermitExec() ? "yes" : "no",
+                d.getShellModeOverride(),
+                d.getHostnameOverride(),
+                d.getPromptSymbolOverride(),
+                d.getMaxSessionsOverride(),
+                d.getMaxConcurrentChannels(),
+                d.getClientAliveIntervalSec(),
+                d.getClientAliveCountMax(),
+                d.getIdleTimeoutSec(),
+                d.getChannelOpenTimeoutSec(),
+                d.getCommandExitTimeoutSec(),
+                d.isTcpNoDelay(),
+                d.isSocketKeepAlive(),
+                d.getNioWorkers(),
+                d.getWindowSize(),
+                d.getMaxPacketSize(),
+                d.getForwarderBufferSize(),
+                d.getHostKeyAlgorithm(),
+                d.getHostKeySize(),
+                d.getHostKeyFile(),
+                d.getServerIdentification(),
+                d.getWelcomeBanner(),
+                d.isShowShellBanner() ? "yes" : "no");
+    }
+
+    private static String buildDefaultSftpContent() {
+        SftpDaemonConfig d = SftpDaemonConfig.defaults();
+        return I18n.t("svc_cfg.daemon.sftp_template",
+                d.getSftpVersion() > 0 ? String.valueOf(d.getSftpVersion()) : "auto",
+                d.isAutoFollowLinks(),
+                d.getMaxOpenHandlesPerSession(),
+                d.getMaxReadDataPacketLength(),
+                d.getMaxWriteDataPacketLength(),
+                d.getReadBufferSize(),
+                d.getWriteBufferSize(),
+                d.getWriteChunkSize(),
+                d.getCopyBufSize(),
+                d.getMaxReaddirDataSize(),
+                d.getPoolSize(),
+                d.getNameDecodingCharset(),
+                d.getRootDirOverride(),
+                d.getReadOnlyOverride() != null ? String.valueOf(d.getReadOnlyOverride()) : "",
+                d.getMaxSessionsOverride() > 0 ? String.valueOf(d.getMaxSessionsOverride()) : "",
+                d.getAuthorizedKeysFileOverride());
+    }
+
+    private static String buildDefaultFtpContent() {
+        FtpDaemonConfig d = FtpDaemonConfig.defaults();
+        return I18n.t("svc_cfg.daemon.ftp_template",
+                d.getMaxLogins(),
+                d.getMaxThreads(),
+                d.getMaxLoginFailures(),
+                d.getLoginFailureDelayMs(),
+                d.getMaxAnonymousLogins(),
+                d.getIdleTimeoutSec(),
+                d.getDataIdleTimeoutSec(),
+                d.isActiveEnabled(),
+                d.isPassiveIpCheck(),
+                d.getPassivePortsOverride(),
+                d.getPassiveExternalAddressOverride(),
+                d.getAllowAnonymousOverride() != null ? String.valueOf(d.getAllowAnonymousOverride()) : "",
+                d.getRootDirOverride(),
+                d.getReadOnlyOverride() != null ? String.valueOf(d.getReadOnlyOverride()) : "");
+    }
+
+    private static Map<String, String> loadNormalizedProperties(File file) {
+        return normalizeMap(loadProperties(file));
+    }
+
+    private static Map<String, String> normalizeMap(Properties props) {
+        Map<String, String> out = new HashMap<>();
+        for (String name : props.stringPropertyNames()) {
+            String norm = name.replace("-", "").replace("_", "").toLowerCase(Locale.ROOT);
+            out.put(norm, props.getProperty(name, ""));
+        }
+        return out;
+    }
+
+    private static Boolean firstNonNullBool(Map<String, String> map, String... keys) {
+        for (String key : keys) {
+            Boolean parsed = getNormNullableBool(map, key);
+            if (parsed != null) {
+                return parsed;
+            }
+        }
+        return null;
+    }
+
+    private static boolean firstNonNullBoolOrDefault(Map<String, String> map, boolean fallback, String... keys) {
+        Boolean parsed = firstNonNullBool(map, keys);
+        return parsed != null ? parsed : fallback;
+    }
+
+    private static String getNormStr(Map<String, String> map, String key, String fallback) {
+        String val = map.get(key);
+        if (val == null || val.trim().isEmpty()) {
+            return fallback;
+        }
+        return val.trim();
+    }
+
+    private static String getNormRaw(Map<String, String> map, String key, String fallback) {
+        String val = map.get(key);
+        return (val == null || val.isEmpty()) ? fallback : val;
+    }
+
+    private static boolean getNormBool(Map<String, String> map, String key, boolean fallback) {
+        Boolean parsed = getNormNullableBool(map, key);
+        return parsed != null ? parsed : fallback;
+    }
+
+    private static Boolean getNormNullableBool(Map<String, String> map, String key) {
+        String val = map.get(key);
+        if (val == null || val.trim().isEmpty()) {
+            return null;
+        }
+        String norm = val.trim().toLowerCase(Locale.ROOT);
+        if ("true".equals(norm) || "1".equals(norm) || "yes".equals(norm) || "on".equals(norm)) {
+            return Boolean.TRUE;
+        }
+        if ("false".equals(norm) || "0".equals(norm) || "no".equals(norm) || "off".equals(norm)) {
+            return Boolean.FALSE;
+        }
+        return null;
+    }
+
+    private static int getNormNonNegInt(Map<String, String> map, String key, int fallback) {
+        String val = map.get(key);
+        if (val == null || val.trim().isEmpty()) {
+            return fallback;
+        }
+        try {
+            return Math.max(0, Integer.parseInt(val.trim()));
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    private static int getNormPositiveInt(Map<String, String> map, String key, int fallback) {
+        return parseSafePositiveInt(map.get(key), fallback);
+    }
+
+    private static int parseSafePositiveInt(String val, int fallback) {
+        if (val == null || val.trim().isEmpty()) {
+            return fallback;
+        }
+        try {
+            int parsed = Integer.parseInt(val.trim());
+            return parsed > 0 ? parsed : fallback;
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    private static long getNormPositiveLong(Map<String, String> map, String key, long fallback) {
+        String val = map.get(key);
+        if (val == null || val.trim().isEmpty()) {
+            return fallback;
+        }
+        try {
+            long parsed = Long.parseLong(val.trim());
+            return parsed > 0 ? parsed : fallback;
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     private static String defaultUsernameFor(ServiceType type) {

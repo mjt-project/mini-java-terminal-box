@@ -3,12 +3,17 @@ package com.mjt.box.service;
 import com.mjt.box.config.MjtPaths;
 import com.mjt.box.engine.ProotOrchestrator;
 import com.mjt.box.i18n.I18n;
+import com.mjt.box.service.DaemonConfigs.AccountDirectoryConfig;
+import com.mjt.box.service.DaemonConfigs.AccountEntry;
+import com.mjt.box.service.DaemonConfigs.SftpDaemonConfig;
+import com.mjt.box.service.DaemonConfigs.SshdDaemonConfig;
 import com.mjt.box.ui.OutputLogger;
 import org.apache.sshd.common.AttributeRepository.AttributeKey;
 import org.apache.sshd.common.channel.ChannelOutputStream;
 import org.apache.sshd.common.file.virtualfs.VirtualFileSystemFactory;
 import org.apache.sshd.common.session.Session;
 import org.apache.sshd.common.session.SessionListener;
+import org.apache.sshd.common.util.net.SshdSocketAddress;
 import org.apache.sshd.core.CoreModuleProperties;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.ExitCallback;
@@ -19,8 +24,11 @@ import org.apache.sshd.server.config.keys.AuthorizedKeysAuthenticator;
 import org.apache.sshd.server.auth.pubkey.PublickeyAuthenticator;
 import org.apache.sshd.server.channel.ChannelSession;
 import org.apache.sshd.server.command.Command;
+import org.apache.sshd.server.forward.ForwardingFilter;
+import org.apache.sshd.server.forward.TcpForwardingFilter;
 import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider;
 import org.apache.sshd.server.session.ServerSession;
+import org.apache.sshd.sftp.SftpModuleProperties;
 import org.apache.sshd.sftp.server.FileHandle;
 import org.apache.sshd.sftp.server.Handle;
 import org.apache.sshd.sftp.server.SftpEventListener;
@@ -32,6 +40,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
@@ -59,9 +68,13 @@ public class EmbeddedSshSftpServer {
 
     private static final AttributeKey<Boolean> ATTR_ALLOW_SSH = new AttributeKey<>();
     private static final AttributeKey<Boolean> ATTR_ALLOW_SFTP = new AttributeKey<>();
+    private static final AttributeKey<AccountEntry> ATTR_ACCOUNT = new AttributeKey<>();
 
     private final ServiceConfig sshConfig;
     private final ServiceConfig sftpConfig;
+    private final SshdDaemonConfig sshdConfig;
+    private final SftpDaemonConfig sftpDaemonConfig;
+    private final AccountDirectoryConfig accountConfig;
     private final Path hostKeyPath;
     private final Set<Integer> excludedPorts;
 
@@ -72,11 +85,30 @@ public class EmbeddedSshSftpServer {
 
     public EmbeddedSshSftpServer(ServiceConfig sshConfig, ServiceConfig sftpConfig,
                                  Path hostKeyPath, Set<Integer> excludedPorts) {
+        this(sshConfig, sftpConfig,
+                ServiceConfigManager.loadSshdDaemonConfig(),
+                ServiceConfigManager.loadSftpDaemonConfig(),
+                null, hostKeyPath, excludedPorts);
+    }
+
+    public EmbeddedSshSftpServer(ServiceConfig sshConfig, ServiceConfig sftpConfig,
+                                 SshdDaemonConfig sshdConfig, SftpDaemonConfig sftpDaemonConfig,
+                                 Path hostKeyPath, Set<Integer> excludedPorts) {
+        this(sshConfig, sftpConfig, sshdConfig, sftpDaemonConfig, null, hostKeyPath, excludedPorts);
+    }
+
+    public EmbeddedSshSftpServer(ServiceConfig sshConfig, ServiceConfig sftpConfig,
+                                 SshdDaemonConfig sshdConfig, SftpDaemonConfig sftpDaemonConfig,
+                                 AccountDirectoryConfig accountConfig,
+                                 Path hostKeyPath, Set<Integer> excludedPorts) {
         if (sshConfig == null && sftpConfig == null) {
             throw new IllegalArgumentException(I18n.t("ssh.require_one"));
         }
         this.sshConfig = sshConfig;
         this.sftpConfig = sftpConfig;
+        this.sshdConfig = sshdConfig != null ? sshdConfig : SshdDaemonConfig.defaults();
+        this.sftpDaemonConfig = sftpDaemonConfig != null ? sftpDaemonConfig : SftpDaemonConfig.defaults();
+        this.accountConfig = accountConfig;
         this.hostKeyPath = hostKeyPath;
         this.excludedPorts = excludedPorts != null ? excludedPorts : Collections.emptySet();
     }
@@ -165,27 +197,70 @@ public class EmbeddedSshSftpServer {
         server.setHost(bindIp);
         server.setPort(port);
 
-        int maxSsh = sshConfig != null ? sshConfig.getMaxSessions() : 0;
-        int maxSftp = sftpConfig != null ? sftpConfig.getMaxSessions() : 0;
+        int maxSsh = sshdConfig.getMaxSessionsOverride() > 0
+                ? sshdConfig.getMaxSessionsOverride()
+                : (sshConfig != null ? sshConfig.getMaxSessions() : 0);
+        int maxSftp = sftpDaemonConfig.getMaxSessionsOverride() > 0
+                ? sftpDaemonConfig.getMaxSessionsOverride()
+                : (sftpConfig != null ? sftpConfig.getMaxSessions() : 0);
         int effectiveMax = (maxSsh > 0 && maxSftp > 0) ? Math.max(maxSsh, maxSftp)
                 : (maxSsh > 0 ? maxSsh : (maxSftp > 0 ? maxSftp : 1024));
         CoreModuleProperties.MAX_CONCURRENT_SESSIONS.set(server, effectiveMax);
-        CoreModuleProperties.MAX_CONCURRENT_CHANNELS.set(server, Integer.MAX_VALUE);
-        CoreModuleProperties.NIO_WORKERS.set(server, Math.max(4, Runtime.getRuntime().availableProcessors() * 2));
-        CoreModuleProperties.IDLE_TIMEOUT.set(server, Duration.ofMinutes(30));
-        CoreModuleProperties.AUTH_TIMEOUT.set(server, Duration.ofMinutes(5));
-        CoreModuleProperties.TCP_NODELAY.set(server, true);
-        CoreModuleProperties.SOCKET_KEEPALIVE.set(server, true);
+        CoreModuleProperties.MAX_CONCURRENT_CHANNELS.set(server,
+                sshdConfig.getMaxConcurrentChannels() > 0 ? sshdConfig.getMaxConcurrentChannels() : Integer.MAX_VALUE);
+        CoreModuleProperties.NIO_WORKERS.set(server,
+                sshdConfig.getNioWorkers() > 0
+                        ? sshdConfig.getNioWorkers()
+                        : Math.max(4, Runtime.getRuntime().availableProcessors() * 2));
+        CoreModuleProperties.IDLE_TIMEOUT.set(server,
+                sshdConfig.getIdleTimeoutSec() > 0
+                        ? Duration.ofSeconds(sshdConfig.getIdleTimeoutSec())
+                        : Duration.ZERO);
+        CoreModuleProperties.AUTH_TIMEOUT.set(server,
+                sshdConfig.getLoginGraceTimeSec() > 0
+                        ? Duration.ofSeconds(sshdConfig.getLoginGraceTimeSec())
+                        : Duration.ZERO);
+        CoreModuleProperties.MAX_AUTH_REQUESTS.set(server, sshdConfig.getMaxAuthTries());
+        CoreModuleProperties.HEARTBEAT_INTERVAL.set(server,
+                sshdConfig.getClientAliveIntervalSec() > 0
+                        ? Duration.ofSeconds(sshdConfig.getClientAliveIntervalSec())
+                        : Duration.ZERO);
+        CoreModuleProperties.HEARTBEAT_NO_REPLY_MAX.set(server, sshdConfig.getClientAliveCountMax());
+        CoreModuleProperties.CHANNEL_OPEN_TIMEOUT.set(server, Duration.ofSeconds(sshdConfig.getChannelOpenTimeoutSec()));
+        CoreModuleProperties.COMMAND_EXIT_TIMEOUT.set(server, Duration.ofSeconds(sshdConfig.getCommandExitTimeoutSec()));
+        CoreModuleProperties.TCP_NODELAY.set(server, sshdConfig.isTcpNoDelay());
+        CoreModuleProperties.SOCKET_KEEPALIVE.set(server, sshdConfig.isSocketKeepAlive());
+        CoreModuleProperties.WINDOW_SIZE.set(server, sshdConfig.getWindowSize());
+        CoreModuleProperties.MAX_PACKET_SIZE.set(server, sshdConfig.getMaxPacketSize());
+        CoreModuleProperties.FORWARDER_BUFFER_SIZE.set(server, sshdConfig.getForwarderBufferSize());
+        CoreModuleProperties.X11_BIND_HOST.set(server, sshdConfig.getX11BindHost());
+        CoreModuleProperties.X11_DISPLAY_OFFSET.set(server, sshdConfig.getX11DisplayOffset());
+        CoreModuleProperties.X11_MAX_DISPLAYS.set(server, sshdConfig.getX11MaxDisplays());
+        if (!sshdConfig.getPreferredAuthentications().isEmpty()) {
+            CoreModuleProperties.PREFERRED_AUTHS.set(server, sshdConfig.getPreferredAuthentications());
+        }
+        if (!sshdConfig.getServerIdentification().isEmpty()) {
+            CoreModuleProperties.SERVER_IDENTIFICATION.set(server, sshdConfig.getServerIdentification());
+        }
+        if (!sshdConfig.getWelcomeBanner().isEmpty()) {
+            CoreModuleProperties.WELCOME_BANNER.set(server,
+                    sshdConfig.getWelcomeBanner().replace("\\r\\n", "\r\n").replace("\\n", "\r\n"));
+        }
 
         SimpleGeneratorHostKeyProvider keyProvider = new SimpleGeneratorHostKeyProvider(hostKeyPath);
-        keyProvider.setAlgorithm("RSA");
-        keyProvider.setKeySize(2048);
+        keyProvider.setAlgorithm(sshdConfig.getHostKeyAlgorithm());
+        if (sshdConfig.getHostKeySize() > 0 && "RSA".equalsIgnoreCase(sshdConfig.getHostKeyAlgorithm())) {
+            keyProvider.setKeySize(sshdConfig.getHostKeySize());
+        } else if (sshdConfig.getHostKeySize() > 0 && "DSA".equalsIgnoreCase(sshdConfig.getHostKeyAlgorithm())) {
+            keyProvider.setKeySize(sshdConfig.getHostKeySize());
+        }
         try {
             keyProvider.loadKeys(null);
         } catch (Exception ignored) {
         }
         server.setKeyPairProvider(keyProvider);
 
+        configureForwarding(server);
         configureAuthentication(server);
         configureShellAndExec(server);
         configureSftpSubsystem(server);
@@ -203,35 +278,101 @@ public class EmbeddedSshSftpServer {
         return server;
     }
 
-    private void configureAuthentication(SshServer server) {
-        if (sshConfig != null && !sshConfig.hasValidPasswordCredentials()) {
-            OutputLogger.warning(I18n.t("ssh.empty_creds_ssh"));
-        }
-        if (sftpConfig != null && !sftpConfig.hasValidPasswordCredentials()) {
-            OutputLogger.warning(I18n.t("ssh.empty_creds_sftp"));
-        }
+    private void configureForwarding(SshServer server) {
+        server.setForwardingFilter(new ForwardingFilter() {
+            private boolean sessionCanUseSsh(Session session) {
+                if (sshConfig == null) {
+                    return false;
+                }
+                if (session == null) {
+                    return true;
+                }
+                Boolean allowSsh = session.getAttribute(ATTR_ALLOW_SSH);
+                return allowSsh == null || Boolean.TRUE.equals(allowSsh);
+            }
 
-        server.setPasswordAuthenticator((username, password, session) -> {
-            if (username == null || password == null) {
-                return false;
+            @Override
+            public boolean canForwardAgent(Session session, String requestType) {
+                return sessionCanUseSsh(session) && sshdConfig.isAllowAgentForwarding();
             }
-            boolean matchedSsh = matchesCredentials(sshConfig, username, password);
-            boolean matchedSftp = matchesCredentials(sftpConfig, username, password);
-            if (!matchedSsh && !matchedSftp) {
-                return false;
+
+            @Override
+            public boolean canForwardX11(Session session, String requestType) {
+                return sessionCanUseSsh(session) && sshdConfig.isAllowX11Forwarding();
             }
-            session.setAttribute(ATTR_ALLOW_SSH, matchedSsh);
-            // Tài khoản SSH có thể dùng cả SFTP nếu SFTP chạy chung trên cổng này; tài khoản SFTP riêng chỉ mở SFTP.
-            session.setAttribute(ATTR_ALLOW_SFTP, matchedSftp || (matchedSsh && sftpConfig != null));
-            return true;
+
+            @Override
+            public boolean canListen(SshdSocketAddress address, Session session) {
+                if (!sessionCanUseSsh(session)) {
+                    return false;
+                }
+                String bindHost = address != null ? address.getHostName() : "";
+                boolean allowed = sshdConfig.isListenBindAllowed(bindHost);
+                if (!allowed) {
+                    OutputLogger.warning(I18n.t("ssh.forward_denied",
+                            describeRole(), "remote-listen", String.valueOf(address)));
+                }
+                return allowed;
+            }
+
+            @Override
+            public boolean canConnect(TcpForwardingFilter.Type type, SshdSocketAddress address, Session session) {
+                if (!sessionCanUseSsh(session)) {
+                    return false;
+                }
+                if (type == TcpForwardingFilter.Type.Direct && !sshdConfig.allowsLocalTcpForwarding()) {
+                    OutputLogger.warning(I18n.t("ssh.forward_denied",
+                            describeRole(), "local-direct", String.valueOf(address)));
+                    return false;
+                }
+                if (type == TcpForwardingFilter.Type.Forwarded && !sshdConfig.allowsRemoteTcpForwarding()) {
+                    return false;
+                }
+                if (address == null) {
+                    return true;
+                }
+                boolean permitted = sshdConfig.isPermitOpenAllowed(address.getHostName(), address.getPort());
+                if (!permitted) {
+                    OutputLogger.warning(I18n.t("ssh.forward_denied",
+                            describeRole(), "PermitOpen", address.getHostName() + ":" + address.getPort()));
+                }
+                return permitted;
+            }
         });
+    }
 
-        PublickeyAuthenticator sshKeyAuth = buildPublickeyAuth(sshConfig);
-        PublickeyAuthenticator sftpKeyAuth = buildPublickeyAuth(sftpConfig);
-        if (sshKeyAuth != null || sftpKeyAuth != null) {
-            server.setPublickeyAuthenticator((username, key, session) -> {
-                boolean matchedSsh = authenticateWithKey(sshKeyAuth, sshConfig, username, key, session);
-                boolean matchedSftp = authenticateWithKey(sftpKeyAuth, sftpConfig, username, key, session);
+    private void configureAuthentication(SshServer server) {
+        boolean hasAccountCreds = hasAnyAccountPasswordCredentials();
+        if (sshdConfig.isPasswordAuthentication()) {
+            if (!hasAccountCreds && sshConfig != null && !sshConfig.hasValidPasswordCredentials()) {
+                OutputLogger.warning(I18n.t("ssh.empty_creds_ssh"));
+            }
+            if (!hasAccountCreds && sftpConfig != null && !sftpConfig.hasValidPasswordCredentials()) {
+                OutputLogger.warning(I18n.t("ssh.empty_creds_sftp"));
+            }
+
+            server.setPasswordAuthenticator((username, password, session) -> {
+                if (username == null || password == null) {
+                    return false;
+                }
+                if (accountConfig != null && !accountConfig.getAccounts().isEmpty()) {
+                    for (AccountEntry acc : accountConfig.getAccounts()) {
+                        if (matchesAccountCredentials(acc, username, password)) {
+                            boolean allowSsh = (sshConfig != null) && acc.isAllowSsh();
+                            boolean allowSftp = (sftpConfig != null) && acc.isAllowSftp();
+                            if (!allowSsh && !allowSftp) {
+                                return false;
+                            }
+                            session.setAttribute(ATTR_ACCOUNT, acc);
+                            session.setAttribute(ATTR_ALLOW_SSH, allowSsh);
+                            session.setAttribute(ATTR_ALLOW_SFTP, allowSftp);
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+                boolean matchedSsh = matchesCredentials(sshConfig, username, password);
+                boolean matchedSftp = matchesCredentials(sftpConfig, username, password);
                 if (!matchedSsh && !matchedSftp) {
                     return false;
                 }
@@ -239,13 +380,105 @@ public class EmbeddedSshSftpServer {
                 session.setAttribute(ATTR_ALLOW_SFTP, matchedSftp || (matchedSsh && sftpConfig != null));
                 return true;
             });
+        } else {
+            server.setPasswordAuthenticator(null);
+        }
+
+        if (sshdConfig.isPubkeyAuthentication()) {
+            PublickeyAuthenticator sshKeyAuth = buildPublickeyAuth(sshConfig);
+            PublickeyAuthenticator sftpKeyAuth = buildPublickeyAuth(sftpConfig);
+            Map<String, PublickeyAuthenticator> perAccountKeyAuth = buildAccountKeyAuthenticators();
+            if (sshKeyAuth != null || sftpKeyAuth != null || !perAccountKeyAuth.isEmpty()) {
+                server.setPublickeyAuthenticator((username, key, session) -> {
+                    if (username == null || key == null) {
+                        return false;
+                    }
+                    if (accountConfig != null && !accountConfig.getAccounts().isEmpty()) {
+                        AccountEntry acc = accountConfig.findByUsername(username);
+                        if (acc == null) {
+                            return false;
+                        }
+                        PublickeyAuthenticator accAuth = perAccountKeyAuth.get(acc.getUsername());
+                        boolean authed = (accAuth != null && authenticateKeyDirect(accAuth, username, key, session))
+                                || (accAuth == null && sshKeyAuth != null && acc.isAllowSsh()
+                                        && authenticateKeyDirect(sshKeyAuth, username, key, session))
+                                || (accAuth == null && sftpKeyAuth != null && acc.isAllowSftp()
+                                        && authenticateKeyDirect(sftpKeyAuth, username, key, session));
+                        if (!authed) {
+                            return false;
+                        }
+                        boolean allowSsh = (sshConfig != null) && acc.isAllowSsh();
+                        boolean allowSftp = (sftpConfig != null) && acc.isAllowSftp();
+                        if (!allowSsh && !allowSftp) {
+                            return false;
+                        }
+                        session.setAttribute(ATTR_ACCOUNT, acc);
+                        session.setAttribute(ATTR_ALLOW_SSH, allowSsh);
+                        session.setAttribute(ATTR_ALLOW_SFTP, allowSftp);
+                        return true;
+                    }
+                    boolean matchedSsh = authenticateWithKey(sshKeyAuth, sshConfig, username, key, session);
+                    boolean matchedSftp = authenticateWithKey(sftpKeyAuth, sftpConfig, username, key, session);
+                    if (!matchedSsh && !matchedSftp) {
+                        return false;
+                    }
+                    session.setAttribute(ATTR_ALLOW_SSH, matchedSsh);
+                    session.setAttribute(ATTR_ALLOW_SFTP, matchedSftp || (matchedSsh && sftpConfig != null));
+                    return true;
+                });
+            }
+        }
+    }
+
+    private boolean hasAnyAccountPasswordCredentials() {
+        if (accountConfig == null) {
+            return false;
+        }
+        for (AccountEntry acc : accountConfig.getAccounts()) {
+            if (acc.hasValidPasswordCredentials()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Map<String, PublickeyAuthenticator> buildAccountKeyAuthenticators() {
+        if (accountConfig == null || accountConfig.getAccounts().isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, PublickeyAuthenticator> map = new java.util.HashMap<>();
+        for (AccountEntry acc : accountConfig.getAccounts()) {
+            if (!acc.getAuthorizedKeysFile().isEmpty()) {
+                PublickeyAuthenticator auth = buildPublickeyAuthFromPath(acc.getAuthorizedKeysFile());
+                if (auth != null) {
+                    map.put(acc.getUsername(), auth);
+                }
+            }
+        }
+        return map;
+    }
+
+    private static boolean authenticateKeyDirect(PublickeyAuthenticator auth, String username,
+                                                 PublicKey key, ServerSession session) {
+        if (auth == null) {
+            return false;
+        }
+        try {
+            return auth.authenticate(username, key, session);
+        } catch (Exception e) {
+            return false;
         }
     }
 
     private void configureShellAndExec(SshServer server) {
         if (sshConfig != null) {
-            server.setShellFactory(channel -> new MjtProcessCommand(sshConfig, null));
-            server.setCommandFactory((channel, command) -> new MjtProcessCommand(sshConfig, command));
+            boolean showShellBanner = sshdConfig.isShowShellBanner();
+            server.setShellFactory(channel -> sshdConfig.isPermitTty()
+                    ? new MjtProcessCommand(sshConfig, null, showShellBanner)
+                    : new RejectSshCommand(I18n.t("ssh.tty_disabled")));
+            server.setCommandFactory((channel, command) -> sshdConfig.isPermitExec()
+                    ? new MjtProcessCommand(sshConfig, command, showShellBanner)
+                    : new RejectSshCommand(I18n.t("ssh.exec_disabled")));
         } else {
             server.setShellFactory(channel -> new RejectSshCommand(I18n.t("ssh.sftp_only_shell")));
             server.setCommandFactory((channel, command) -> new RejectSshCommand(I18n.t("ssh.sftp_only_exec")));
@@ -256,8 +489,41 @@ public class EmbeddedSshSftpServer {
         if (sftpConfig == null) {
             return;
         }
+        if (sftpDaemonConfig.getSftpVersion() > 0) {
+            SftpModuleProperties.SFTP_VERSION.set(server, sftpDaemonConfig.getSftpVersion());
+        }
+        SftpModuleProperties.AUTO_FOLLOW_LINKS.set(server, sftpDaemonConfig.isAutoFollowLinks());
+        SftpModuleProperties.MAX_OPEN_HANDLES_PER_SESSION.set(server, sftpDaemonConfig.getMaxOpenHandlesPerSession());
+        SftpModuleProperties.MAX_READDATA_PACKET_LENGTH.set(server, sftpDaemonConfig.getMaxReadDataPacketLength());
+        SftpModuleProperties.MAX_WRITEDATA_PACKET_LENGTH.set(server, sftpDaemonConfig.getMaxWriteDataPacketLength());
+        SftpModuleProperties.READ_BUFFER_SIZE.set(server, sftpDaemonConfig.getReadBufferSize());
+        SftpModuleProperties.WRITE_BUFFER_SIZE.set(server, sftpDaemonConfig.getWriteBufferSize());
+        SftpModuleProperties.WRITE_CHUNK_SIZE.set(server, sftpDaemonConfig.getWriteChunkSize());
+        SftpModuleProperties.COPY_BUF_SIZE.set(server, sftpDaemonConfig.getCopyBufSize());
+        SftpModuleProperties.MAX_READDIR_DATA_SIZE.set(server, sftpDaemonConfig.getMaxReaddirDataSize());
+        if (sftpDaemonConfig.getPoolSize() > 0) {
+            SftpModuleProperties.POOL_SIZE.set(server, sftpDaemonConfig.getPoolSize());
+            SftpModuleProperties.POOL_CORE_SIZE.set(server, sftpDaemonConfig.getPoolSize());
+        }
+        try {
+            Charset cs = Charset.forName(sftpDaemonConfig.getNameDecodingCharset());
+            SftpModuleProperties.NAME_DECODING_CHARSET.set(server, cs);
+        } catch (Exception ignored) {
+        }
+
         Path sftpRoot = ServiceConfigManager.resolveRootPath(sftpConfig);
-        server.setFileSystemFactory(new VirtualFileSystemFactory(sftpRoot));
+        VirtualFileSystemFactory fsFactory = new VirtualFileSystemFactory(sftpRoot);
+        if (accountConfig != null && sftpDaemonConfig.getRootDirOverride().isEmpty()) {
+            for (AccountEntry acc : accountConfig.getAccounts()) {
+                if (!acc.getUsername().isEmpty()
+                        && !acc.getRootDir().isEmpty()
+                        && !"auto".equalsIgnoreCase(acc.getRootDir())) {
+                    fsFactory.setUserHomeDir(acc.getUsername(),
+                            ServiceConfigManager.resolveRootPath(acc.getRootDir(), "SFTP:" + acc.getUsername()));
+                }
+            }
+        }
+        server.setFileSystemFactory(fsFactory);
 
         SftpSubsystemFactory factory = new SftpSubsystemFactory.Builder().build();
         factory.addSftpEventListener(new SftpEventListener() {
@@ -270,7 +536,7 @@ public class EmbeddedSshSftpServer {
 
             @Override
             public void opening(ServerSession session, String remoteHandle, Handle localHandle) throws IOException {
-                if (!sftpConfig.isReadOnly()) {
+                if (!isSessionReadOnly(session)) {
                     return;
                 }
                 if (localHandle instanceof FileHandle) {
@@ -283,38 +549,46 @@ public class EmbeddedSshSftpServer {
 
             @Override
             public void creating(ServerSession session, Path path, Map<String, ?> attrs) throws IOException {
-                rejectIfReadOnly();
+                rejectIfReadOnly(session);
             }
 
             @Override
             public void writing(ServerSession session, String remoteHandle, FileHandle localHandle,
                                 long offset, byte[] data, int dataOffset, int dataLen) throws IOException {
-                rejectIfReadOnly();
+                rejectIfReadOnly(session);
             }
 
             @Override
             public void removing(ServerSession session, Path path, boolean isDirectory) throws IOException {
-                rejectIfReadOnly();
+                rejectIfReadOnly(session);
             }
 
             @Override
             public void moving(ServerSession session, Path srcPath, Path dstPath,
                                java.util.Collection<java.nio.file.CopyOption> opts) throws IOException {
-                rejectIfReadOnly();
+                rejectIfReadOnly(session);
             }
 
             @Override
             public void linking(ServerSession session, Path source, Path target, boolean symLink) throws IOException {
-                rejectIfReadOnly();
+                rejectIfReadOnly(session);
             }
 
             @Override
             public void modifyingAttributes(ServerSession session, Path path, Map<String, ?> attrs) throws IOException {
-                rejectIfReadOnly();
+                rejectIfReadOnly(session);
             }
 
-            private void rejectIfReadOnly() throws AccessDeniedException {
+            private boolean isSessionReadOnly(ServerSession session) {
                 if (sftpConfig.isReadOnly()) {
+                    return true;
+                }
+                AccountEntry acc = session != null ? session.getAttribute(ATTR_ACCOUNT) : null;
+                return acc != null && acc.isReadOnly();
+            }
+
+            private void rejectIfReadOnly(ServerSession session) throws AccessDeniedException {
+                if (isSessionReadOnly(session)) {
                     throw new AccessDeniedException(I18n.t("ssh.sftp_readonly"));
                 }
             }
@@ -346,11 +620,29 @@ public class EmbeddedSshSftpServer {
         return MessageDigest.isEqual(u1, u2) && MessageDigest.isEqual(p1, p2);
     }
 
+    private static boolean matchesAccountCredentials(AccountEntry acc, String username, String password) {
+        if (acc == null || !acc.hasValidPasswordCredentials()) {
+            return false;
+        }
+        byte[] u1 = acc.getUsername().getBytes(StandardCharsets.UTF_8);
+        byte[] u2 = username.getBytes(StandardCharsets.UTF_8);
+        byte[] p1 = acc.getPassword().getBytes(StandardCharsets.UTF_8);
+        byte[] p2 = password.getBytes(StandardCharsets.UTF_8);
+        return MessageDigest.isEqual(u1, u2) && MessageDigest.isEqual(p1, p2);
+    }
+
     private static PublickeyAuthenticator buildPublickeyAuth(ServiceConfig cfg) {
         if (cfg == null || cfg.getAuthorizedKeysFile().isEmpty()) {
             return null;
         }
-        Path authPath = com.mjt.box.config.MjtPaths.resolve(cfg.getAuthorizedKeysFile()).toPath();
+        return buildPublickeyAuthFromPath(cfg.getAuthorizedKeysFile());
+    }
+
+    private static PublickeyAuthenticator buildPublickeyAuthFromPath(String relOrAbsPath) {
+        if (relOrAbsPath == null || relOrAbsPath.trim().isEmpty()) {
+            return null;
+        }
+        Path authPath = com.mjt.box.config.MjtPaths.resolve(relOrAbsPath.trim()).toPath();
         if (!Files.isRegularFile(authPath)) {
             OutputLogger.warning(I18n.t("ssh.auth_keys_missing", authPath));
             return null;
@@ -438,6 +730,7 @@ public class EmbeddedSshSftpServer {
     private static class MjtProcessCommand implements Command {
         private final ServiceConfig sshConfig;
         private final String execCommand;
+        private final boolean showShellBanner;
 
         private InputStream in;
         private OutputStream out;
@@ -465,9 +758,10 @@ public class EmbeddedSshSftpServer {
         private volatile Path rootfsRealPath;
         private Thread runnerThread;
 
-        MjtProcessCommand(ServiceConfig sshConfig, String execCommand) {
+        MjtProcessCommand(ServiceConfig sshConfig, String execCommand, boolean showShellBanner) {
             this.sshConfig = sshConfig;
             this.execCommand = execCommand;
+            this.showShellBanner = showShellBanner;
         }
 
         @Override public void setInputStream(InputStream in) { this.in = in; }
@@ -478,11 +772,14 @@ public class EmbeddedSshSftpServer {
         @Override
         public void start(ChannelSession channel, Environment env) throws IOException {
             ServerSession session = channel.getSession();
+            AccountEntry account = session.getAttribute(ATTR_ACCOUNT);
             if (!Boolean.TRUE.equals(session.getAttribute(ATTR_ALLOW_SSH))) {
                 OutputStream target = err != null ? err : out;
                 if (target != null) {
-                    target.write(I18n.t("ssh.shell_denied")
-                            .getBytes(StandardCharsets.UTF_8));
+                    String denyMsg = (account != null && !account.isAllowSsh())
+                            ? I18n.t("ssh.user_disabled", account.getUsername())
+                            : I18n.t("ssh.shell_denied");
+                    target.write(denyMsg.getBytes(StandardCharsets.UTF_8));
                     target.flush();
                 }
                 if (exitCallback != null) {
@@ -500,14 +797,17 @@ public class EmbeddedSshSftpServer {
             this.promptUser = ProotOrchestrator.sanitizePromptToken(session.getUsername(),
                     ProotOrchestrator.sanitizePromptToken(sshConfig.getUsername(), "mjt"));
             this.promptHost = ProotOrchestrator.sanitizePromptToken(sshConfig.resolvePromptHost(), "mjt-box");
+            String effectiveShellMode = (account != null && !"auto".equals(account.getShellMode()))
+                    ? account.getShellMode()
+                    : sshConfig.getShellMode();
 
-            this.runnerThread = new Thread(() -> runProcess(env, isInteractiveShell, ptyRequested),
+            this.runnerThread = new Thread(() -> runProcess(env, isInteractiveShell, ptyRequested, effectiveShellMode),
                     "MJT-SSH-" + (isInteractiveShell ? "Shell" : "Exec") + "-" + session.getUsername());
             this.runnerThread.setDaemon(true);
             this.runnerThread.start();
         }
 
-        private void runProcess(Environment env, boolean isInteractiveShell, boolean ptyRequested) {
+        private void runProcess(Environment env, boolean isInteractiveShell, boolean ptyRequested, String effectiveShellMode) {
             int exitCode = -1;
             SignalListener signalListener = null;
             Thread promptThread = null;
@@ -517,7 +817,7 @@ public class EmbeddedSshSftpServer {
                 }
 
                 this.workspaceRealPath = resolveRealOrNormalizedPath(MjtPaths.getBaseDir().toPath());
-                String[] activeProfile = !"host".equals(sshConfig.getShellMode())
+                String[] activeProfile = !"host".equals(effectiveShellMode)
                         ? ProotOrchestrator.readHealthyActiveProfile()
                         : null;
                 this.rootfsRealPath = (activeProfile != null)
@@ -528,7 +828,7 @@ public class EmbeddedSshSftpServer {
                         sshConfig.getPromptSymbol(), activeShell, null);
 
                 ProotOrchestrator.SshProcessSpec spec = ProotOrchestrator.createSshProcessSpec(
-                        sshConfig.getShellMode(), execCommand, env.getEnv(), ptyRequested,
+                        effectiveShellMode, execCommand, env.getEnv(), ptyRequested,
                         this.promptUser, this.promptHost, sshConfig.getPromptSymbol());
                 ProcessBuilder pb = spec.processBuilder;
                 if (isInteractiveShell) {
@@ -558,8 +858,10 @@ public class EmbeddedSshSftpServer {
                 this.enableJavaPrompt = useVirtualPty && !isWindowsHost();
 
                 if (isInteractiveShell && ptyRequested) {
-                    String banner = buildWelcomeBanner(spec);
-                    writeToOut(banner.getBytes(StandardCharsets.UTF_8));
+                    if (showShellBanner) {
+                        String banner = buildWelcomeBanner(spec);
+                        writeToOut(banner.getBytes(StandardCharsets.UTF_8));
+                    }
                     if (this.enableJavaPrompt) {
                         writeToOut(formatFallbackPrompt(this.process).getBytes(StandardCharsets.UTF_8));
                     }
