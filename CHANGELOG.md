@@ -13,6 +13,10 @@ Tất cả các thay đổi đáng chú ý của **MJT Box** đều được ghi
   - Tổ chức riêng gói bản dịch `src/main/resources/lang/{en,vi}.properties` trong mã nguồn và tự động xuất ra `config/lang/{en,vi}.properties` để quản lý hoặc chỉnh sửa bản dịch trực tiếp mà không bị ghi đè.
 
 ### Changed
+- **Giấy phép GPLv3, Miễn trừ trách nhiệm & Tuân thủ Hosting (`LICENSE`, `NOTICE`, `README.md`, `.gitignore`)**:
+  - Đồng bộ tệp `LICENSE` sang toàn văn **GNU General Public License v3.0 (GPLv3)** khớp với trang gốc dự án và bổ sung tệp `NOTICE` ghi nhận bản quyền các thư viện Apache-2.0 / MIT / upstream.
+  - Bổ sung mục **Miễn trừ trách nhiệm & Mục đích sử dụng hợp pháp (GPLv3)** trong `README.md`, cảnh báo rõ rủi ro vi phạm Điều khoản Dịch vụ (ToS / ban tài khoản) nếu tự ý triển khai trên Shared Hosting Minecraft không cho phép, và trung lập hóa các ví dụ tên nhà cung cấp/panel.
+  - Bổ sung chú thích clean-room compile-only stub cho toàn bộ tệp dưới `src/main/java/org/bukkit/` và cập nhật `.gitignore` để loại trừ `.mjt-box/`, `config/`, `mjt.conf`, `startup-commands.sh`, `*.tar.xz` và thư mục test nội bộ.
 - **Giao diện khởi động chuyên nghiệp (`OutputLogger`, `ServerMain`, `SmartMultiplexer`, `ServiceManager`, `MjtPaperPlugin`)**:
   - Định dạng lại toàn bộ màn hình khởi động theo từng khối chức năng có chiều rộng thống nhất (`Banner` → `Dịch vụ tích hợp` → `Mạng ảo & Smart Multiplexer` dạng cây phân tầng → `Tổng quan hệ thống sẵn sàng`).
   - Tinh gọn thông điệp khởi chạy/dừng PRoot trong `ProotOrchestrator` và căn cột trạng thái cho lệnh `/mjt status` trong `MjtPaperPlugin`.

@@ -9,7 +9,8 @@ mjt-box/
 ├── README.md                                # Tài liệu hướng dẫn sử dụng chính
 ├── CHANGELOG.md                             # Nhật ký thay đổi theo phiên bản
 ├── STRUCTER.md                              # Sơ đồ kiến trúc dự án
-├── LICENSE                                  # Giấy phép Apache License 2.0
+├── LICENSE                                  # Giấy phép GNU General Public License v3.0 (GPLv3)
+├── NOTICE                                   # Ghi nhận bản quyền và thư viện bên thứ ba
 └── src/
     ├── main/
     │   ├── resources/

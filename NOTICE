@@ -1,0 +1,25 @@
+MJT Box
+Copyright (C) 2026 MJT Project Contributors
+
+This program is free software under the GNU General Public License v3.0 (GPLv3).
+See the LICENSE file for the full license text.
+
+Third-Party Components and Notices:
+
+1. Apache MINA SSHD (sshd-core, sshd-sftp)
+   - License: Apache License, Version 2.0
+   - Source : https://mina.apache.org/
+
+2. Apache FtpServer (ftpserver-core, ftplet-api) & Apache MINA Core
+   - License: Apache License, Version 2.0
+   - Source : https://mina.apache.org/
+
+3. SLF4J API / NOP
+   - License: MIT License
+   - Source : https://www.slf4j.org/
+
+4. Dynamically Downloaded External Tools (not bundled in repository or JAR):
+   - PRoot (GPL-2.0): https://github.com/proot-me/proot
+   - BusyBox (GPL-2.0): https://busybox.net/
+   - Eclipse Temurin JRE (GPL-2.0 with Classpath Exception): https://adoptium.net/
+   - Alpine Linux / Ubuntu Base / Debian RootFS (respective upstream distributions)

@@ -114,7 +114,7 @@ public class OutputLogger {
             return;
         }
 
-        // Trong môi trường web panel / pipe (Pterodactyl, OuiPanel: System.console() == null),
+        // Trong môi trường web console / pipe không có TTY (System.console() == null),
         // ký tự \r không ghi đè dòng mà gây spam log → xuất log sạch mỗi mốc 10%.
         if (System.console() == null) {
             if (totalBytes > 0) {

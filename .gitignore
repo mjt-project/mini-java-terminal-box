@@ -8,12 +8,19 @@ target/
 *.iml
 .vscode/
 
-# --- TÀI NGUYÊN TẢI ĐỘNG (TUYỆT ĐỐI KHÔNG UPLOAD) ---
-# Tránh vi phạm giấy phép phân phối lại nhị phân
+# --- TÀI NGUYÊN TẢI ĐỘNG & RUNTIME (TUYỆT ĐỐI KHÔNG UPLOAD) ---
+# Tránh phân phối lại nhị phân bên thứ ba và tệp cấu hình/mật khẩu cục bộ
 proot
+busybox
 *.tar.gz
+*.tar.xz
 alpine-fs/
 .mjt-env/
+.mjt-box/
+config/
+mjt.conf
+startup-commands.sh
+server_testing-DoNOTPUSH/
 
 # --- Log files ---
 *.log

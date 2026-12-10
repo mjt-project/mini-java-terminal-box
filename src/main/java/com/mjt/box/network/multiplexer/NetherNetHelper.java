@@ -17,7 +17,7 @@ import java.util.function.IntConsumer;
 /**
  * Hỗ trợ giao thức Minecraft Bedrock NetherNet (WebRTC over HTTP Signaling + UDP).
  *
- * Khi MCPE 1.26+ kết nối qua NAT/Container (ví dụ node11.zampto.net:28029 → MJT → BDS 19132):
+ * Khi MCPE 1.26+ kết nối qua NAT/Container (ví dụ mc.example.com:28029 → MJT → BDS 19132):
  *   1. BDS trả về SDP Answer cho POST /v1/join/{id} chứa IP nội bộ container (172.x.x.x / 127.0.0.1)
  *      và cổng UDP WebRTC ngẫu nhiên (hoặc 19132) mà client bên ngoài không thể chạm tới trực tiếp.
  *   2. NetherNetHelper đọc trọn gói phản hồi HTTP/SDP, học cổng UDP thực tế của BDS để chuyển
