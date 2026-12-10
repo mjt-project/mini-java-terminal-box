@@ -3,6 +3,10 @@ package com.mjt.box.service;
 import com.mjt.box.config.MjtPaths;
 import com.mjt.box.i18n.I18n;
 import com.mjt.box.network.ServiceEndpoint;
+import com.mjt.box.service.DaemonConfigs.AccountDirectoryConfig;
+import com.mjt.box.service.DaemonConfigs.FtpDaemonConfig;
+import com.mjt.box.service.DaemonConfigs.SftpDaemonConfig;
+import com.mjt.box.service.DaemonConfigs.SshdDaemonConfig;
 import com.mjt.box.ui.OutputLogger;
 
 import java.io.IOException;
@@ -17,16 +21,20 @@ import java.util.Set;
 
 /**
  * Bộ điều phối vòng đời cho các dịch vụ tích hợp (SSH, SFTP, FTP).
- * - Đọc cấu hình từ config/service.conf
- * - Tự động khởi chạy các dịch vụ có *-enable=true khi MJT Box khởi động
- * - Xuất danh sách ServiceEndpoint cho SmartMultiplexer khi smart-multiplexer-route=true
- * - Hỗ trợ Hot-Reload khi config/service.conf thay đổi
+ * - Đọc cấu hình từ thư mục config/service/ (account.conf, sshd.conf, sftp.conf, ftp.conf)
+ * - Tự động khởi chạy các dịch vụ có ssh/sftp/ftp=true khi MJT Box khởi động
+ * - Xuất danh sách ServiceEndpoint cho SmartMultiplexer khi SmartMultiplexerRoute=true
+ * - Hỗ trợ Hot-Reload khi các tệp trong config/service/ thay đổi
  */
 public class ServiceManager {
 
     private static final String HOST_KEY_RELATIVE_PATH = "config/.keys/ssh_host_key.ser";
 
     private Map<ServiceType, ServiceConfig> currentConfigs = new EnumMap<>(ServiceType.class);
+    private AccountDirectoryConfig currentAccountConfig = new AccountDirectoryConfig(true, true, false, Collections.emptyList());
+    private SshdDaemonConfig currentSshdConfig = SshdDaemonConfig.defaults();
+    private SftpDaemonConfig currentSftpConfig = SftpDaemonConfig.defaults();
+    private FtpDaemonConfig currentFtpConfig = FtpDaemonConfig.defaults();
     private String lastConfigFingerprint = "";
 
     private EmbeddedSshSftpServer primarySshServer;
@@ -40,7 +48,15 @@ public class ServiceManager {
 
         ServiceConfigManager.ensureConfigLayout();
         Map<ServiceType, ServiceConfig> loaded = ServiceConfigManager.loadAll();
+        AccountDirectoryConfig accountCfg = ServiceConfigManager.loadAccountConfig();
+        SshdDaemonConfig sshdCfg = ServiceConfigManager.loadSshdDaemonConfig();
+        SftpDaemonConfig sftpCfg = ServiceConfigManager.loadSftpDaemonConfig();
+        FtpDaemonConfig ftpCfg = ServiceConfigManager.loadFtpDaemonConfig();
         this.currentConfigs = loaded;
+        this.currentAccountConfig = accountCfg;
+        this.currentSshdConfig = sshdCfg;
+        this.currentSftpConfig = sftpCfg;
+        this.currentFtpConfig = ftpCfg;
         this.lastConfigFingerprint = ServiceConfigManager.computeFingerprint();
 
         ServiceConfig ssh = loaded.get(ServiceType.SSH);
@@ -56,10 +72,11 @@ public class ServiceManager {
             return;
         }
 
-        OutputLogger.section(I18n.t("service.section.title"), ServiceConfigManager.SERVICE_CONFIG_FILE);
+        OutputLogger.section(I18n.t("service.section.title"), ServiceConfigManager.SERVICE_DIR + "/");
 
         Set<Integer> usedPorts = new HashSet<>();
-        Path hostKeyPath = MjtPaths.resolve(HOST_KEY_RELATIVE_PATH).toPath();
+        String hostKeyRel = !sshdCfg.getHostKeyFile().isEmpty() ? sshdCfg.getHostKeyFile() : HOST_KEY_RELATIVE_PATH;
+        Path hostKeyPath = MjtPaths.resolve(hostKeyRel).toPath();
 
         boolean shareSshAndSftp = canShareSshAndSftpPort(ssh, sftp);
         if (ssh != null && ssh.isEnabled()) {
@@ -72,7 +89,7 @@ public class ServiceManager {
             }
             try {
                 EmbeddedSshSftpServer server = new EmbeddedSshSftpServer(
-                        ssh, shareSshAndSftp ? sftp : null, hostKeyPath, sshExcluded);
+                        ssh, shareSshAndSftp ? sftp : null, sshdCfg, sftpCfg, accountCfg, hostKeyPath, sshExcluded);
                 server.start();
                 this.primarySshServer = server;
                 usedPorts.add(server.getActualBoundPort());
@@ -97,7 +114,7 @@ public class ServiceManager {
             }
             try {
                 EmbeddedSshSftpServer sftpOnly = new EmbeddedSshSftpServer(
-                        null, sftp, hostKeyPath, sftpExcluded);
+                        null, sftp, sshdCfg, sftpCfg, accountCfg, hostKeyPath, sftpExcluded);
                 sftpOnly.start();
                 this.dedicatedSftpServer = sftpOnly;
                 usedPorts.add(sftpOnly.getActualBoundPort());
@@ -111,7 +128,7 @@ public class ServiceManager {
 
         if (ftp != null && ftp.isEnabled()) {
             try {
-                EmbeddedFtpServer ftpSrv = new EmbeddedFtpServer(ftp, usedPorts);
+                EmbeddedFtpServer ftpSrv = new EmbeddedFtpServer(ftp, ftpCfg, accountCfg, usedPorts);
                 ftpSrv.start();
                 this.ftpServer = ftpSrv;
                 usedPorts.add(ftpSrv.getActualBoundPort());
@@ -146,7 +163,15 @@ public class ServiceManager {
             return false;
         }
         Map<ServiceType, ServiceConfig> reloaded = ServiceConfigManager.loadAll();
-        if (reloaded.equals(this.currentConfigs)) {
+        AccountDirectoryConfig reloadedAccount = ServiceConfigManager.loadAccountConfig();
+        SshdDaemonConfig reloadedSshd = ServiceConfigManager.loadSshdDaemonConfig();
+        SftpDaemonConfig reloadedSftp = ServiceConfigManager.loadSftpDaemonConfig();
+        FtpDaemonConfig reloadedFtp = ServiceConfigManager.loadFtpDaemonConfig();
+        if (reloaded.equals(this.currentConfigs)
+                && reloadedAccount.equals(this.currentAccountConfig)
+                && reloadedSshd.equals(this.currentSshdConfig)
+                && reloadedSftp.equals(this.currentSftpConfig)
+                && reloadedFtp.equals(this.currentFtpConfig)) {
             this.lastConfigFingerprint = currentFp;
             return false;
         }

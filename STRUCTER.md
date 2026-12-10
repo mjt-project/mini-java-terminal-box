@@ -1,77 +1,85 @@
-# Kiến trúc mã nguồn (Project Structure)
+# Project Structure
 
-Tài liệu mô tả cấu trúc mã nguồn Java và các thành phần chính trong **MJT Box (`release v0.2.2`)**.
+This document describes the Java source layout and core components of **MJT Box (`beta v0.3.0`)**.
 
 ```text
 mjt-box/
-├── pom.xml                                  # Cấu hình Maven build & Shade Plugin (xuất target/mjt-box-release-<version>.jar)
-├── start.sh                                 # Trình khởi chạy Linux Standalone (tự kiểm tra/cài JRE vào .mjt-box/jre/)
-├── README.md                                # Tài liệu hướng dẫn sử dụng chính
-├── CHANGELOG.md                             # Nhật ký thay đổi theo phiên bản
-├── STRUCTER.md                              # Sơ đồ kiến trúc dự án
-├── LICENSE                                  # Giấy phép GNU General Public License v3.0 (GPLv3)
-├── NOTICE                                   # Ghi nhận bản quyền và thư viện bên thứ ba
+├── pom.xml                                  # Maven build & Shade plugin config (outputs target/mjt-box-beta-<version>.jar)
+├── start.sh                                 # Linux Standalone launcher (auto-checks/installs Portable JRE under .mjt-box/jre/)
+├── README.md                                # Primary documentation and usage guide
+├── CHANGELOG.md                             # Version release history
+├── STRUCTER.md                              # Project architecture overview
+├── LICENSE                                  # GNU General Public License v3.0 (GPLv3)
+├── NOTICE                                   # Third-party attributions and upstream licenses
 └── src/
     ├── main/
     │   ├── resources/
-    │   │   ├── app.properties               # Thông tin phiên bản đồng bộ từ Maven
-    │   │   ├── distro-registry.json         # Danh sách distro Linux & URL tải theo từng kiến trúc CPU
-    │   │   ├── lang/                        # Gói bản dịch song ngữ đi kèm JAR (UTF-8)
-    │   │   │   ├── en.properties            # Bản dịch Tiếng Anh mặc định
-    │   │   │   └── vi.properties            # Bản dịch Tiếng Việt mặc định
-    │   │   └── plugin.yml                   # Khai báo entrypoint & lệnh /mjt cho Bukkit/Spigot/Paper/Purpur
+    │   │   ├── app.properties               # Maven-filtered build metadata (version, release label)
+    │   │   ├── distro-registry.json         # Supported Linux distros & download URLs per CPU architecture
+    │   │   ├── lang/                        # Built-in bilingual language packs bundled inside JAR (UTF-8)
+    │   │   │   ├── en.properties            # Default English translation bundle
+    │   │   │   └── vi.properties            # Default Vietnamese translation bundle
+    │   │   └── plugin.yml                   # Bukkit/Spigot/Paper/Purpur plugin descriptor & /mjtbox command registration
     │   └── java/
-    │       ├── org/bukkit/                  # Stub compile-only cho API Bukkit/Paper (được loại khỏi JAR khi đóng gói)
+    │       ├── org/bukkit/                  # Clean-room compile-only Bukkit/Paper API stubs (excluded from shaded JAR)
     │       │   ├── Server.java
     │       │   ├── command/
     │       │   └── plugin/
     │       └── com/mjt/box/
-    │           ├── ServerMain.java          # Entrypoint Standalone, điều phối vòng đời PRoot & mạng/dịch vụ
+    │           ├── ServerMain.java          # Standalone entrypoint, PRoot lifecycle & service/network orchestration
     │           ├── paper/
-    │           │   └── MjtPaperPlugin.java  # Entrypoint Minecraft Plugin, quản lý /mjt & né đụng cổng server-port
+    │           │   ├── MjtPaperPlugin.java  # Minecraft Plugin entrypoint, /mjtbox command handler & virtual network bridge
+    │           │   └── PaperPortBridge.java # Netty Port-25565 pipeline bridge forwarding non-Minecraft traffic to SmartPlex
     │           ├── boot/
-    │           │   └── HardwareProber.java  # Nhận diện OS host, kiến trúc CPU, Termux/Docker/WSL & khả năng ELF
+    │           │   └── HardwareProber.java  # Host OS detection, CPU arch probing, Termux/Docker/WSL & ELF execution checks
+    │           ├── cli/
+    │           │   └── MjtCliEngine.java    # Standardized mjtbox CLI & .mjt-box/cli IPC bridge for startup & PRoot
     │           ├── i18n/
-    │           │   └── I18n.java            # Quản lý đa ngôn ngữ (EN/VI), đọc gói chuẩn & ghi đè từ config/lang/
+    │           │   └── I18n.java            # Localization engine (EN/VI), loads JAR defaults & config/lang/ overrides
     │           ├── config/
-    │           │   ├── ConfigManager.java   # Quản lý mjt.conf
-    │           │   ├── MjtPaths.java        # Chuẩn hóa thư mục gốc, .mjt-box/, .mjt-box/roots/ & di chuyển cấu hình cũ
-    │           │   └── StartupScriptManager.java # Quản lý startup-commands.sh & cờ restart trong .mjt-box/
+    │           │   ├── ConfigManager.java   # Manages config/general.conf (ask-once language, CLI, UI) & mjt.conf migration
+    │           │   ├── MinecraftPlayerAccessManager.java # Manages config/minecraft-player-access.json (player/UUID/IP whitelist)
+    │           │   ├── ProotConfigManager.java # Manages config/proot-config.conf (version, channel, source, custom URL, runtime)
+    │           │   ├── MjtPaths.java        # Resolves workspace root, .mjt-box/, .mjt-box/roots/ & legacy migrations
+    │           │   └── StartupScriptManager.java # Manages startup-commands.sh & restart flags inside .mjt-box/
     │           ├── registry/
-    │           │   ├── DistroManager.java   # Đọc distro-registry.json & lọc bản phân phối theo CPU
-    │           │   └── DistroManifest.java  # Mô hình thông tin một bản phân phối Linux
+    │           │   ├── DistroManager.java   # Loads distro-registry.json & filters compatible distros by CPU arch
+    │           │   └── DistroManifest.java  # Linux distribution metadata model
     │           ├── provision/
-    │           │   └── DistroProvisioner.java # Cài đặt PRoot (.mjt-box/proot/bin/proot), tải & giải nén rootfs
+    │           │   ├── DistroProvisioner.java # Installs PRoot (.mjt-box/proot/bin/proot), downloads & extracts rootfs
+    │           │   └── ProotReleaseResolver.java # Checks PRoot latest releases, channels & GitHub-priority downloads
     │           ├── engine/
-    │           │   └── ProotOrchestrator.java # Khởi chạy PRoot, phiên SSH tương tác, PTY đa tầng & prompt shell
+    │           │   ├── ProotOrchestrator.java # Boots PRoot/rootless backends, SSH sessions, PTY tiers & shell prompt
+    │           │   └── RootlessRuntimeEngine.java # Non-ptrace UserNS & LD_PRELOAD (fakechroot + fakeroot-tcp) backend
     │           ├── service/
-    │           │   ├── ServiceType.java     # Định danh SSH, SFTP, FTP cùng cổng chuẩn & fallback
-    │           │   ├── ServiceConfig.java   # Mô hình cấu hình dịch vụ & tên hiển thị prompt
-    │           │   ├── ServiceConfigManager.java # Tạo, nạp, di chuyển & thống nhất tài khoản trong config/service.conf
-    │           │   ├── EmbeddedSshSftpServer.java # Máy chủ SSH + SFTP tích hợp (Apache MINA SSHD) & xử lý Ctrl+C/PTY
-    │           │   ├── EmbeddedFtpServer.java # Máy chủ FTP tích hợp (Apache FtpServer)
-    │           │   └── ServiceManager.java  # Điều phối vòng đời SSH/SFTP/FTP, Hot-Reload & xuất endpoint SmartPlex
+    │           │   ├── ServiceType.java     # SSH, SFTP, FTP identifiers with default & fallback ports
+    │           │   ├── ServiceConfig.java   # Service configuration model & SSH prompt hostname settings
+    │           │   ├── DaemonConfigs.java   # Models for account.conf, sshd.conf, sftp.conf, and ftp.conf
+    │           │   ├── ServiceConfigManager.java # Manages config/service/{account,sshd,sftp,ftp}.conf & legacy cleanup
+    │           │   ├── EmbeddedSshSftpServer.java # Built-in SSH + SFTP server (Apache MINA SSHD), Ctrl+C & PTY handling
+    │           │   ├── EmbeddedFtpServer.java # Built-in FTP server (Apache FtpServer)
+    │           │   └── ServiceManager.java  # Coordinates SSH/SFTP/FTP lifecycle, Hot-Reload & SmartPlex endpoint export
     │           ├── network/
-    │           │   ├── VirtualNetworkManager.java # Điều phối port mapping, Minecraft Router & Hot-Reload mạng
-    │           │   ├── NetworkConfig.java   # Đọc/ghi & di chuyển config/network.json
-    │           │   ├── SimpleJsonParser.java # Bộ phân tích JSON thuần Java (giữ key trùng & comment #)
-    │           │   ├── ServiceEndpoint.java # Mô hình điểm đích dịch vụ (parentService, web_main, path)
-    │           │   ├── PortMapping.java     # Cấu hình ánh xạ cổng TCP/UDP
-    │           │   ├── TcpForwarder.java    # Chuyển tiếp TCP
-    │           │   ├── UdpForwarder.java    # Chuyển tiếp UDP
-    │           │   ├── MinecraftRouter.java # Định tuyến gói tin Minecraft
+    │           │   ├── VirtualNetworkManager.java # Coordinates port mappings, Minecraft Router & network Hot-Reload
+    │           │   ├── NetworkConfig.java   # Reads, writes & migrates config/network.json
+    │           │   ├── SimpleJsonParser.java # Pure-Java JSON parser (preserves duplicate keys & strips # comments)
+    │           │   ├── ServiceEndpoint.java # Target service endpoint model (parentService, web_main, path)
+    │           │   ├── PortMapping.java     # TCP/UDP port-mapping rule model
+    │           │   ├── TcpForwarder.java    # Raw TCP proxy forwarder
+    │           │   ├── UdpForwarder.java    # Raw UDP proxy forwarder
+    │           │   ├── MinecraftRouter.java # Minecraft handshake & protocol router
     │           │   └── multiplexer/
-    │           │       ├── SmartMultiplexer.java # Bộ dồn kênh TCP + UDP 3 tầng (Service → Web → Other)
-    │           │       ├── ProtocolSniffer.java # Nhận diện giao thức SSH, FTP, HTTP, TLS, Minecraft
-    │           │       ├── ProtocolType.java # Danh sách loại giao thức nhận diện
-    │           │       ├── MultiplexRule.java # Quy tắc định tuyến
-    │           │       ├── MiniAiEngine.java # Phân loại lưu lượng & chấm điểm Q-Score
-    │           │       └── NetherNetHelper.java # Xử lý SDP ICE & relay UDP cho Minecraft Bedrock
+    │           │       ├── SmartMultiplexer.java # 3-tier TCP + UDP single-port multiplexer (Service -> Web -> Other)
+    │           │       ├── ProtocolSniffer.java # Protocol detector (SSH, FTP, HTTP, TLS, Minecraft)
+    │           │       ├── ProtocolType.java # Detected protocol enum
+    │           │       ├── MultiplexRule.java # Routing rule descriptor
+    │           │       ├── MiniAiEngine.java # Traffic classifier & Q-Score heuristic engine
+    │           │       └── NetherNetHelper.java # SDP ICE inspection & UDP relay helper for Minecraft Bedrock
     │           └── ui/
-    │               ├── ConsoleColors.java   # Hằng số mã màu ANSI
-    │               ├── ConsoleMenu.java     # Menu chọn ngôn ngữ (EN/VI) & distro trên console Standalone
-    │               └── OutputLogger.java    # Chuẩn hóa log console & Web Panel
+    │               ├── ConsoleColors.java   # ANSI color constants
+    │               ├── ConsoleMenu.java     # Interactive language (EN/VI) & distro selection menu for Standalone CLI
+    │               └── OutputLogger.java    # Formatted console & panel output logger
     └── test/
         └── java/com/mjt/box/service/
-            └── ServiceIntegrationTest.java  # Kiểm thử tích hợp cấu hình, .mjt-box/, SSH/SFTP/FTP & SmartMultiplexer
+            └── ServiceIntegrationTest.java  # Integration suite for configs, .mjt-box/, SSH/SFTP/FTP & SmartMultiplexer
 ```

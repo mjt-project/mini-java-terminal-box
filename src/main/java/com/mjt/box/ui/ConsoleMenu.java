@@ -1,6 +1,8 @@
 package com.mjt.box.ui;
 
 import com.mjt.box.boot.HardwareProber;
+import com.mjt.box.cli.MjtCliEngine;
+import com.mjt.box.config.StartupScriptManager;
 import com.mjt.box.i18n.I18n;
 import com.mjt.box.registry.DistroManager;
 import com.mjt.box.registry.DistroManifest;
@@ -36,6 +38,20 @@ public class ConsoleMenu {
             String input = readLineUnbuffered(in);
             if (input == null) {
                 return I18n.LANG_EN;
+            }
+            if (MjtCliEngine.isCliCommandLine(input)) {
+                MjtCliEngine.CliResult res = MjtCliEngine.executeLine(input, "startup-prompt", "standalone");
+                if (!res.getOutput().isEmpty()) {
+                    out.println(res.getOutput());
+                }
+                if ("stop-prompt".equals(res.getAction())) {
+                    return I18n.LANG_EN;
+                }
+                String chosen = I18n.normalizeLocale(com.mjt.box.config.ConfigManager.get("language", ""));
+                if (chosen != null) {
+                    return chosen;
+                }
+                continue;
             }
             String normalized = I18n.normalizeLocale(input);
             if (normalized != null) {
@@ -82,6 +98,20 @@ public class ConsoleMenu {
                 choice = 1;
                 break;
             }
+            if (MjtCliEngine.isCliCommandLine(raw)) {
+                MjtCliEngine.CliResult res = MjtCliEngine.executeLine(raw, "startup-prompt", "standalone");
+                if (!res.getOutput().isEmpty()) {
+                    System.out.println(res.getOutput());
+                }
+                if ("stop-prompt".equals(res.getAction())) {
+                    System.exit(0);
+                }
+                String autoNow = com.mjt.box.config.ConfigManager.get("auto-boot-os", "");
+                if (!autoNow.isEmpty()) {
+                    return autoNow;
+                }
+                continue;
+            }
             String input = raw.trim();
             try {
                 choice = Integer.parseInt(input);
@@ -99,6 +129,24 @@ public class ConsoleMenu {
         System.out.println(I18n.t("menu.distro.selected", selectedDistro.getDisplayName()));
 
         return selectedDistro.getId();
+    }
+
+    /**
+     * Prompts a Yes/No confirmation on an interactive console without closing {@code in}.
+     */
+    public static boolean askYesNo(String prompt) {
+        return askYesNo(prompt, System.in, System.out);
+    }
+
+    public static boolean askYesNo(String prompt, InputStream in, PrintStream out) {
+        out.print(prompt);
+        out.flush();
+        String raw = readLineUnbuffered(in);
+        if (raw == null) {
+            return false;
+        }
+        String trimmed = raw.trim();
+        return !trimmed.isEmpty() && StartupScriptManager.isAffirmative(trimmed);
     }
 
     private static String readLineUnbuffered(InputStream in) {

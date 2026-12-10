@@ -72,6 +72,15 @@ public class SimpleJsonParser {
         return new LinkedHashMap<>();
     }
 
+    @SuppressWarnings("unchecked")
+    public static List<Object> parseArray(String json) {
+        Object val = new SimpleJsonParser(json).parseValue();
+        if (val instanceof List) {
+            return (List<Object>) val;
+        }
+        return new ArrayList<>();
+    }
+
     private Object parseValue() {
         skipWhitespaceAndComments();
         if (pos >= src.length()) return null;

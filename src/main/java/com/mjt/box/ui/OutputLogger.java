@@ -22,7 +22,20 @@ public class OutputLogger {
     private static final String LIGHT_RULE = "-".repeat(UI_WIDTH);
 
     private static volatile BiConsumer<String, String> logSink = null;
+    private static volatile boolean ansiEnabled = true;
     private static volatile int lastProgressBucket = -1;
+
+    public static void setAnsiEnabled(boolean enabled) {
+        ansiEnabled = enabled;
+    }
+
+    public static boolean isAnsiEnabled() {
+        return ansiEnabled;
+    }
+
+    private static String ansi(String code) {
+        return ansiEnabled ? code : "";
+    }
 
     /**
      * Gắn kênh nhận log tùy chỉnh (dùng cho chế độ Plugin như Minecraft Paper).
@@ -52,7 +65,7 @@ public class OutputLogger {
             sink.accept("INFO", message);
             return;
         }
-        System.out.println(ANSI_CYAN + "[*] " + ANSI_RESET + message);
+        System.out.println(ansi(ANSI_CYAN) + "[*] " + ansi(ANSI_RESET) + message);
     }
 
     /**
@@ -64,7 +77,7 @@ public class OutputLogger {
             sink.accept("INFO", "[+] " + message);
             return;
         }
-        System.out.println(ANSI_GREEN + "[+] " + ANSI_RESET + message);
+        System.out.println(ansi(ANSI_GREEN) + "[+] " + ansi(ANSI_RESET) + message);
     }
 
     /**
@@ -76,7 +89,7 @@ public class OutputLogger {
             sink.accept("WARN", message);
             return;
         }
-        System.out.println(ANSI_YELLOW + "[!] " + ANSI_RESET + message);
+        System.out.println(ansi(ANSI_YELLOW) + "[!] " + ansi(ANSI_RESET) + message);
     }
 
     /**
@@ -88,7 +101,7 @@ public class OutputLogger {
             sink.accept("ERROR", message);
             return;
         }
-        System.err.println(ANSI_RED + "[-] " + ANSI_RESET + message);
+        System.err.println(ansi(ANSI_RED) + "[-] " + ansi(ANSI_RESET) + message);
     }
 
     /**
@@ -133,8 +146,8 @@ public class OutputLogger {
         if (totalBytes <= 0) {
             // Trường hợp máy chủ ẩn dung lượng file (Chunked Transfer Encoding)
             double megabytes = currentBytes / (1024.0 * 1024.0);
-            System.out.print("\r" + ANSI_YELLOW + "[~] "
-                    + I18n.t("ui.progress.chunked", taskName, String.format("%.2f", megabytes)) + ANSI_RESET);
+            System.out.print("\r" + ansi(ANSI_YELLOW) + "[~] "
+                    + I18n.t("ui.progress.chunked", taskName, String.format("%.2f", megabytes)) + ansi(ANSI_RESET));
             return;
         }
 
@@ -160,8 +173,8 @@ public class OutputLogger {
         bar.append("]");
 
         // Dấu \r (Carriage Return) lùi con trỏ về đầu dòng để ghi đè lên dòng cũ
-        System.out.print("\r" + ANSI_CYAN + "[*] " + taskName + " " + bar.toString() 
-                + " " + percent + "% (" + String.format("%.2f/%.2f MB", currentMb, totalMb) + ")" + ANSI_RESET);
+        System.out.print("\r" + ansi(ANSI_CYAN) + "[*] " + taskName + " " + bar.toString()
+                + " " + percent + "% (" + String.format("%.2f/%.2f MB", currentMb, totalMb) + ")" + ansi(ANSI_RESET));
                 
         // Khi đạt 100%, tự động ngắt dòng để các log sau không bị in đè lên
         if (currentBytes >= totalBytes) {
@@ -175,7 +188,7 @@ public class OutputLogger {
             sink.accept("INFO", HEAVY_RULE);
             return;
         }
-        System.out.println(ANSI_CYAN + HEAVY_RULE + ANSI_RESET);
+        System.out.println(ansi(ANSI_CYAN) + HEAVY_RULE + ansi(ANSI_RESET));
     }
 
     public static void lightRule() {
@@ -184,7 +197,7 @@ public class OutputLogger {
             sink.accept("INFO", LIGHT_RULE);
             return;
         }
-        System.out.println(ANSI_CYAN + LIGHT_RULE + ANSI_RESET);
+        System.out.println(ansi(ANSI_CYAN) + LIGHT_RULE + ansi(ANSI_RESET));
     }
 
     public static void plain(String message) {
@@ -202,7 +215,7 @@ public class OutputLogger {
             sink.accept("INFO", "[-] " + message);
             return;
         }
-        System.out.println(ANSI_DIM + "[-] " + ANSI_RESET + message);
+        System.out.println(ansi(ANSI_DIM) + "[-] " + ansi(ANSI_RESET) + message);
     }
 
     public static void banner(String title, String subtitle) {
@@ -216,12 +229,12 @@ public class OutputLogger {
             sink.accept("INFO", HEAVY_RULE);
             return;
         }
-        System.out.println(ANSI_CYAN + HEAVY_RULE + ANSI_RESET);
-        System.out.println(ANSI_BOLD + ANSI_CYAN + "  " + title + ANSI_RESET);
+        System.out.println(ansi(ANSI_CYAN) + HEAVY_RULE + ansi(ANSI_RESET));
+        System.out.println(ansi(ANSI_BOLD) + ansi(ANSI_CYAN) + "  " + title + ansi(ANSI_RESET));
         if (subtitle != null && !subtitle.isEmpty()) {
-            System.out.println(ANSI_DIM + "  " + subtitle + ANSI_RESET);
+            System.out.println(ansi(ANSI_DIM) + "  " + subtitle + ansi(ANSI_RESET));
         }
-        System.out.println(ANSI_CYAN + HEAVY_RULE + ANSI_RESET);
+        System.out.println(ansi(ANSI_CYAN) + HEAVY_RULE + ansi(ANSI_RESET));
     }
 
     public static void section(String title, String rightTag) {
@@ -234,9 +247,9 @@ public class OutputLogger {
             return;
         }
         System.out.println();
-        System.out.println(ANSI_CYAN + LIGHT_RULE + ANSI_RESET);
-        System.out.println(ANSI_BOLD + ANSI_CYAN + headerLine + ANSI_RESET);
-        System.out.println(ANSI_CYAN + LIGHT_RULE + ANSI_RESET);
+        System.out.println(ansi(ANSI_CYAN) + LIGHT_RULE + ansi(ANSI_RESET));
+        System.out.println(ansi(ANSI_BOLD) + ansi(ANSI_CYAN) + headerLine + ansi(ANSI_RESET));
+        System.out.println(ansi(ANSI_CYAN) + LIGHT_RULE + ansi(ANSI_RESET));
     }
 
     public static void kv(String key, String value) {
@@ -246,8 +259,8 @@ public class OutputLogger {
             sink.accept("INFO", formatted);
             return;
         }
-        System.out.println(ANSI_CYAN + "  " + String.format("%-18s", key != null ? key : "")
-                + ANSI_RESET + " : " + (value != null ? value : ""));
+        System.out.println(ansi(ANSI_CYAN) + "  " + String.format("%-18s", key != null ? key : "")
+                + ansi(ANSI_RESET) + " : " + (value != null ? value : ""));
     }
 
     private static String formatSectionLine(String title, String rightTag) {

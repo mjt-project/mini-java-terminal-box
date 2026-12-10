@@ -2,8 +2,13 @@ package com.mjt.box.provision;
 
 import com.mjt.box.boot.HardwareProber;
 import com.mjt.box.boot.HardwareProber.HostProfile;
+import com.mjt.box.config.ConfigManager;
 import com.mjt.box.config.MjtPaths;
+import com.mjt.box.config.ProotConfigManager;
+import com.mjt.box.config.ProotConfigManager.ProotConfig;
 import com.mjt.box.i18n.I18n;
+import com.mjt.box.provision.ProotReleaseResolver.ProotCheckResult;
+import com.mjt.box.provision.ProotReleaseResolver.ProotReleaseInfo;
 import com.mjt.box.registry.DistroManager;
 import com.mjt.box.registry.DistroManifest;
 import com.mjt.box.ui.OutputLogger;
@@ -27,6 +32,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
@@ -109,6 +115,113 @@ public class DistroProvisioner {
         }
 
         return new String[] { targetDirName, manifest.getShellPath() };
+    }
+
+    /**
+     * Checks whether any Linux rootfs profile or rootfs directory already exists under {@code .mjt-box/}.
+     */
+    public static boolean hasInstalledRootfs() {
+        File profile = MjtPaths.resolveProfileFile();
+        if (profile.isFile() && profile.length() > 0) {
+            return true;
+        }
+        return !listInstalledRootfsDirectories().isEmpty();
+    }
+
+    /**
+     * Returns a short human-readable summary of currently installed rootfs entries (or empty string if none).
+     */
+    public static String describeInstalledRootfs() {
+        List<String> items = new ArrayList<>();
+        File profile = MjtPaths.resolveProfileFile();
+        if (profile.isFile()) {
+            try {
+                String raw = Files.readString(profile.toPath(), StandardCharsets.UTF_8).trim();
+                String[] parts = raw.split("\\|");
+                if (parts.length > 0 && !parts[0].trim().isEmpty()) {
+                    items.add(parts[0].trim());
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        for (File dir : listInstalledRootfsDirectories()) {
+            String rel = MjtPaths.ROOTS_DIR + "/" + dir.getName();
+            if (!items.contains(rel)) {
+                items.add(rel);
+            }
+        }
+        return String.join(", ", items);
+    }
+
+    private static List<File> listInstalledRootfsDirectories() {
+        List<File> out = new ArrayList<>();
+        File rootsDir = MjtPaths.resolve(MjtPaths.ROOTS_DIR);
+        if (!rootsDir.isDirectory()) {
+            return out;
+        }
+        File[] children = rootsDir.listFiles();
+        if (children == null) {
+            return out;
+        }
+        for (File child : children) {
+            if (child != null && child.isDirectory() && !child.getName().endsWith(".tmp")) {
+                out.add(child);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Deletes ONLY PRoot binaries/markers and rootfs directories inside {@code .mjt-box/} for clean reinstall.
+     * Preserves {@code config/}, {@code startup-commands.sh}, {@code .mjt-box/bin/}, {@code .mjt-box/cli/},
+     * {@code .mjt-box/jre/}, and user workspace files.
+     */
+    public static void wipeProotAndRootfs() {
+        lastStartupCheckTimeMs = 0L;
+        lastStartupCheckKey = "";
+
+        File rootsDir = MjtPaths.resolve(MjtPaths.ROOTS_DIR);
+        if (rootsDir.isDirectory()) {
+            File[] children = rootsDir.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    deleteRecursively(child);
+                }
+            }
+        }
+
+        for (File f : new File[] {
+                MjtPaths.resolveProfileFile(),
+                MjtPaths.resolve(".mjt/profile"),
+                MjtPaths.resolve(".mjt-profile"),
+                resolveInRuntimeMjtDir(PROOT_VERSION_MARKER),
+                resolveExecutableHelper(".mjt/proot-version"),
+                resolveExecutableHelper(LEGACY_PROOT_VERSION_MARKER)
+        }) {
+            if (f != null && f.exists()) {
+                try {
+                    Files.deleteIfExists(f.toPath());
+                } catch (IOException ignored) {
+                }
+            }
+        }
+
+        File prootDir = resolveInRuntimeMjtDir("proot");
+        deleteRecursively(prootDir);
+
+        File tmpDir = resolveInRuntimeMjtDir("tmp");
+        if (tmpDir.isDirectory()) {
+            File[] cached = tmpDir.listFiles();
+            if (cached != null) {
+                for (File c : cached) {
+                    String n = c.getName().toLowerCase(Locale.ROOT);
+                    if (n.endsWith(".tar.gz") || n.endsWith(".tar.xz") || n.endsWith(".txz")
+                            || n.endsWith(".tgz") || n.endsWith(".part") || n.startsWith("proot")) {
+                        deleteRecursively(c);
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -233,10 +346,149 @@ public class DistroProvisioner {
             return;
         }
         try {
-            resolveProotExecutable(true);
+            File resolved = resolveProotExecutable(true);
+            ProotConfig cfg = ProotConfigManager.getConfig();
+            if (cfg.isCheckLatestOnStartup() && !profile.isTermux()) {
+                checkAndMaybeAutoUpdateStartup(resolved, cfg, profile);
+            }
         } catch (Exception e) {
             OutputLogger.warning(I18n.t("provision.proot.upgrade_warn", e.getMessage()));
         }
+    }
+
+    /**
+     * Queries upstream PRoot repository according to {@code config/proot-config.conf}
+     * and compares against the currently installed binary.
+     */
+    public static ProotCheckResult checkLatestProotVersion() {
+        HostProfile profile = HardwareProber.probeHost();
+        ProotConfig cfg = ProotConfigManager.getConfig();
+        File prootFile = resolveLocalProotBinary();
+        if (!prootFile.isFile()) {
+            try {
+                File alt = resolveProotExecutable(false);
+                if (alt != null && alt.isFile()) {
+                    prootFile = alt;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        File markerFile = resolveProotVersionMarkerFile();
+        String[] meta = readInstalledProotMetadata(prootFile, markerFile, profile);
+        return ProotReleaseResolver.checkLatest(cfg, profile, meta[0], meta[1], meta[2]);
+    }
+
+    /**
+     * Installs or upgrades the local PRoot binary according to {@code config/proot-config.conf}.
+     */
+    private static volatile long lastStartupCheckTimeMs = 0L;
+    private static volatile String lastStartupCheckKey = "";
+
+    public static ProotCheckResult updateProotToConfiguredRelease(boolean force) throws Exception {
+        lastStartupCheckTimeMs = 0L;
+        HostProfile profile = HardwareProber.probeHost();
+        ProotConfig cfg = ProotConfigManager.getConfig();
+        File prootFile = resolveLocalProotBinary();
+        File markerFile = resolveProotVersionMarkerFile();
+
+        if (profile.isLinuxKernel() == false) {
+            throw new IOException(I18n.t("paper.non_linux_cmd", System.getProperty("os.name")));
+        }
+
+        ProotCheckResult check = checkLatestProotVersion();
+        if (check.getError() != null && !cfg.hasCustomDownloadUrl()) {
+            throw new IOException(check.getError());
+        }
+        if (!force && prootFile.isFile() && prootFile.length() > 0 && !check.isUpdateAvailable()) {
+            return check;
+        }
+        installModernProot(prootFile, markerFile, profile);
+        prootFile.setExecutable(true, false);
+        return checkLatestProotVersion();
+    }
+
+    private static void checkAndMaybeAutoUpdateStartup(File prootFile, ProotConfig cfg, HostProfile profile) {
+        if (prootFile == null || !prootFile.isFile()) {
+            return;
+        }
+        String checkKey = prootFile.getAbsolutePath() + "|" + cfg.getVersion() + "|" + cfg.getChannel() + "|" + cfg.getSource();
+        long now = System.currentTimeMillis();
+        if (checkKey.equals(lastStartupCheckKey) && (now - lastStartupCheckTimeMs) < 300_000L) {
+            return;
+        }
+        lastStartupCheckKey = checkKey;
+        lastStartupCheckTimeMs = now;
+
+        File markerFile = resolveProotVersionMarkerFile();
+        String[] meta = readInstalledProotMetadata(prootFile, markerFile, profile);
+        ProotCheckResult result = ProotReleaseResolver.checkLatest(cfg, profile, meta[0], meta[1], meta[2]);
+        if (result.getError() != null || result.getLatestRelease() == null) {
+            return;
+        }
+        ProotReleaseInfo latest = result.getLatestRelease();
+        if (result.isUpdateAvailable()) {
+            if (cfg.isAutoUpdate()) {
+                OutputLogger.info(I18n.t("provision.proot.auto_updating",
+                        result.getInstalledVersion(), latest.getVersion(), latest.getChannel(), latest.getSource()));
+                try {
+                    installModernProot(prootFile, markerFile, profile);
+                    prootFile.setExecutable(true, false);
+                    OutputLogger.success(I18n.t("provision.proot.updated_ok", latest.getVersion(), latest.getSource()));
+                } catch (Exception e) {
+                    OutputLogger.warning(I18n.t("provision.proot.upgrade_warn", e.getMessage()));
+                }
+            } else {
+                OutputLogger.warning(I18n.t("provision.proot.update_available",
+                        latest.getChannel(), result.getInstalledVersion(), latest.getVersion(), latest.getSource()));
+            }
+        } else {
+            OutputLogger.success(I18n.t("provision.proot.up_to_date",
+                    result.getInstalledVersion(), latest.getChannel(), latest.getSource()));
+        }
+    }
+
+    /**
+     * Reads installed [version, source, channel] from marker file and live `proot --version` output.
+     */
+    public static String[] readInstalledProotMetadata(File prootFile, File markerFile, HostProfile profile) {
+        String ver = "";
+        String src = "unknown";
+        String chan = ProotConfigManager.getConfig().getChannel();
+        if (markerFile != null && markerFile.isFile()) {
+            try {
+                String raw = Files.readString(markerFile.toPath(), StandardCharsets.UTF_8).trim();
+                for (String token : raw.split("\\|")) {
+                    if (token.startsWith("version=")) {
+                        ver = token.substring("version=".length()).trim();
+                    } else if (token.startsWith("source=")) {
+                        src = token.substring("source=".length()).trim();
+                    } else if (token.startsWith("channel=")) {
+                        chan = token.substring("channel=".length()).trim();
+                    } else if (token.startsWith("proot-static:")) {
+                        if (ver.isEmpty()) ver = token.substring("proot-static:".length()).trim();
+                        if ("unknown".equals(src)) src = "alpine";
+                    } else if (token.startsWith("gitlab-ci:")) {
+                        if ("unknown".equals(src)) src = "gitlab";
+                    } else if (token.startsWith("detected:") && ver.isEmpty()) {
+                        ver = ProotReleaseResolver.extractVersionNumber(token);
+                    }
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        String osName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        if ((ver == null || ver.isEmpty()) && osName.contains("linux")
+                && prootFile != null && prootFile.isFile() && prootFile.canExecute()) {
+            String out = readProcessOutput(prootFile.getAbsolutePath(), "--version");
+            String detected = ProotReleaseResolver.extractVersionNumber(out);
+            if (!detected.isEmpty()) {
+                ver = detected;
+            }
+        }
+        if (ver == null || ver.isEmpty()) {
+            ver = (prootFile != null && prootFile.isFile()) ? "installed" : "none";
+        }
+        return new String[]{ver, src, chan};
     }
 
     /**
@@ -519,39 +771,97 @@ public class DistroProvisioner {
             prootFile.getParentFile().mkdirs();
         }
         String arch = profile.getCpuArch();
+        ProotConfig cfg = ProotConfigManager.getConfig();
         OutputLogger.info(I18n.t("provision.proot.connecting_repo", arch)
-                + " (" + profile.getEnvironment().getDisplayName() + ")");
+                + " (" + profile.getEnvironment().getDisplayName()
+                + " | channel=" + cfg.getChannel() + " | source=" + cfg.getSource() + ")");
 
-        // 1. Ưu tiên proot-static (v5.4.0+) từ kho Alpine Community (hỗ trợ x86_64, aarch64, armv7, armhf, x86)
-        Exception alpineError = null;
-        try {
-            String apkVer = fetchAlpineApkBinary("community", "proot-static", "usr/bin/proot.static",
-                    arch, prootFile, "PRoot Static", 100_000);
-            writeProotMarkerQuietly(markerFile, "arch=" + arch + "|proot-static:" + apkVer);
-            return;
-        } catch (Exception e) {
-            alpineError = e;
-            OutputLogger.warning(I18n.t("provision.proot.alpine_warn", e.getMessage()));
+        // 0. Custom download URL (when configured in config/proot-config.conf)
+        Exception customError = null;
+        if (cfg.hasCustomDownloadUrl() || "custom".equals(cfg.getSource())) {
+            try {
+                ProotReleaseInfo ref = ("custom".equals(cfg.getSource()))
+                        ? null
+                        : safeResolveGitHubForTemplate(cfg, arch);
+                ProotReleaseInfo customRel = ProotReleaseResolver.buildCustomReleaseInfo(cfg, arch, cfg.getChannel(), ref);
+                if (!customRel.getDownloadUrl().toLowerCase(Locale.ROOT).contains("github.com")
+                        && !customRel.getDownloadUrl().toLowerCase(Locale.ROOT).contains("githubusercontent.com")) {
+                    OutputLogger.info(I18n.t("provision.proot.github_preferred_note"));
+                }
+                String installedVer = installFromReleaseInfo(customRel, prootFile, arch);
+                writeStructuredProotMarker(markerFile, arch, installedVer, cfg.getChannel(), customRel.getSource());
+                return;
+            } catch (Exception e) {
+                customError = e;
+                if ("custom".equals(cfg.getSource())) {
+                    throw e;
+                }
+                OutputLogger.warning(I18n.t("provision.proot.custom_warn", e.getMessage()));
+            }
         }
 
-        // 2. Dự phòng x86_64 từ GitLab CI chính thức của PRoot (hỗ trợ statx)
+        // 1. Prioritized Source: GitHub Releases (when source is "github" or "auto")
+        Exception githubError = null;
+        if ("github".equals(cfg.getSource()) || "auto".equals(cfg.getSource())) {
+            try {
+                ProotReleaseInfo ghRel = ProotReleaseResolver.resolvePreferredRelease(cfg, profile, arch);
+                if (ghRel != null && !ghRel.getDownloadUrl().isEmpty()
+                        && ghRel.getSource().contains("github")) {
+                    String installedVer = installFromReleaseInfo(ghRel, prootFile, arch);
+                    writeStructuredProotMarker(markerFile, arch, installedVer, ghRel.getChannel(), ghRel.getSource());
+                    return;
+                }
+            } catch (Exception e) {
+                githubError = e;
+                OutputLogger.warning(I18n.t("provision.proot.github_warn", e.getMessage()));
+            }
+        }
+
+        // 2. Alpine proot-static (edge for dev/nightly, v3.24 for stable/beta)
+        Exception alpineError = null;
+        if (!"gitlab".equals(cfg.getSource())) {
+            try {
+                String repoBase = ("dev".equals(cfg.getChannel()) || "nightly".equals(cfg.getChannel()))
+                        ? ProotReleaseResolver.ALPINE_EDGE_BASE
+                        : ProotReleaseResolver.ALPINE_STABLE_BASE;
+                String apkVer = fetchAlpineApkBinary(repoBase, "community", "proot-static", "usr/bin/proot.static",
+                        arch, prootFile, "PRoot Static", 100_000);
+                writeStructuredProotMarker(markerFile, arch, apkVer, cfg.getChannel(), "alpine");
+                return;
+            } catch (Exception e) {
+                alpineError = e;
+                if ("alpine".equals(cfg.getSource())) {
+                    if (customError != null) e.addSuppressed(customError);
+                    throw e;
+                }
+                OutputLogger.warning(I18n.t("provision.proot.alpine_warn", e.getMessage()));
+            }
+        }
+
+        // 3. Official GitLab CI x86_64 fallback
         if ("x86_64".equals(arch)) {
             File tmpGitLab = new File(prootFile.getParentFile(), prootFile.getName() + ".gitlab.tmp");
             try {
                 downloadFile(PROOT_GITLAB_X64_URL, tmpGitLab.toPath(), "PRoot (GitLab CI)");
-                if (HardwareProber.isElfFileCompatibleWithArch(tmpGitLab.toPath(), arch)) {
+                if (HardwareProber.isElfFileCompatibleWithArch(tmpGitLab.toPath(), arch)
+                        && verifyBinaryRunsIfLinux(tmpGitLab)) {
                     Files.move(tmpGitLab.toPath(), prootFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                    writeProotMarkerQuietly(markerFile, "arch=" + arch + "|gitlab-ci:statx");
+                    String detVer = detectInstalledVersionQuiet(prootFile, cfg.getChannel());
+                    writeStructuredProotMarker(markerFile, arch, detVer, cfg.getChannel(), "gitlab");
                     return;
                 }
             } catch (Exception e) {
+                if ("gitlab".equals(cfg.getSource())) {
+                    if (customError != null) e.addSuppressed(customError);
+                    throw e;
+                }
                 OutputLogger.warning(I18n.t("provision.proot.gitlab_warn", e.getMessage()));
             } finally {
                 try { Files.deleteIfExists(tmpGitLab.toPath()); } catch (IOException ignored) {}
             }
         }
 
-        // 3. Dự phòng cuối cùng từ mirror tĩnh cũ (kiểm tra khớp ELF arch)
+        // 4. Legacy static mirror fallback
         File tmpLegacy = new File(prootFile.getParentFile(), prootFile.getName() + ".legacy.tmp");
         try {
             String legacyUrl = fetchLegacyProotUrl(arch);
@@ -560,22 +870,97 @@ public class DistroProvisioner {
                 throw new IOException(I18n.t("provision.proot.elf_mismatch", arch));
             }
             Files.move(tmpLegacy.toPath(), prootFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            writeProotMarkerQuietly(markerFile, "arch=" + arch + "|legacy");
+            String detVer = detectInstalledVersionQuiet(prootFile, "5.3.0");
+            writeStructuredProotMarker(markerFile, arch, detVer, cfg.getChannel(), "legacy");
         } catch (Exception legacyErr) {
-            if (alpineError != null) {
-                legacyErr.addSuppressed(alpineError);
-            }
+            if (customError != null) legacyErr.addSuppressed(customError);
+            if (githubError != null) legacyErr.addSuppressed(githubError);
+            if (alpineError != null) legacyErr.addSuppressed(alpineError);
             throw legacyErr;
         } finally {
             try { Files.deleteIfExists(tmpLegacy.toPath()); } catch (IOException ignored) {}
         }
     }
 
+    private static ProotReleaseInfo safeResolveGitHubForTemplate(ProotConfig cfg, String arch) {
+        try {
+            ProotConfig ghProbeCfg = new ProotConfig(cfg.getVersion(), cfg.getChannel(), "github", "",
+                    false, false, cfg.getAutoBootOs(), cfg.isDebianFrontendNoninteractive(), cfg.getProotSeccomp());
+            return ProotReleaseResolver.resolvePreferredRelease(ghProbeCfg, null, arch);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String installFromReleaseInfo(ProotReleaseInfo rel, File targetProot, String arch) throws Exception {
+        File dlTmp = new File(targetProot.getParentFile(), targetProot.getName() + ".dl.tmp");
+        File binTmp = new File(targetProot.getParentFile(), targetProot.getName() + ".bin.tmp");
+        try {
+            String label = "PRoot " + rel.getVersion() + " (" + rel.getSource() + ")";
+            downloadFile(rel.getDownloadUrl(), dlTmp.toPath(), label);
+            ProotReleaseResolver.verifySha256IfAvailable(dlTmp.toPath(), rel.getChecksumUrl(), rel.getAssetName());
+            byte[] elfBytes = ProotReleaseResolver.extractExecutablePayload(dlTmp, rel.getDownloadUrl());
+            Files.write(binTmp.toPath(), elfBytes);
+            if (!HardwareProber.isElfFileCompatibleWithArch(binTmp.toPath(), arch)) {
+                throw new IOException(I18n.t("provision.proot.elf_mismatch", arch));
+            }
+            if (!verifyBinaryRunsIfLinux(binTmp)) {
+                throw new IOException(I18n.t("provision.proot.exec_probe_fail", rel.getSource()));
+            }
+            Files.move(binTmp.toPath(), targetProot.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            targetProot.setExecutable(true, false);
+            String detected = detectInstalledVersionQuiet(targetProot, rel.getVersion());
+            return !detected.isEmpty() ? detected : rel.getVersion();
+        } finally {
+            try { Files.deleteIfExists(dlTmp.toPath()); } catch (IOException ignored) {}
+            try { Files.deleteIfExists(binTmp.toPath()); } catch (IOException ignored) {}
+        }
+    }
+
+    private static boolean verifyBinaryRunsIfLinux(File binFile) {
+        String osName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        if (!osName.contains("linux")) {
+            return true;
+        }
+        binFile.setExecutable(true, false);
+        return canExecuteProotVersion(binFile);
+    }
+
+    private static String detectInstalledVersionQuiet(File prootFile, String fallback) {
+        String osName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        if (osName.contains("linux") && prootFile.isFile()) {
+            prootFile.setExecutable(true, false);
+            String out = readProcessOutput(prootFile.getAbsolutePath(), "--version");
+            String parsed = ProotReleaseResolver.extractVersionNumber(out);
+            if (!parsed.isEmpty()) {
+                return parsed;
+            }
+        }
+        return fallback != null ? fallback : "";
+    }
+
+    private static void writeStructuredProotMarker(File markerFile, String arch, String version,
+                                                   String channel, String source) {
+        String content = "arch=" + arch
+                + "|version=" + (version != null ? version : "unknown")
+                + "|channel=" + (channel != null ? channel : "stable")
+                + "|source=" + (source != null ? source : "github")
+                + "|statx";
+        writeProotMarkerQuietly(markerFile, content);
+    }
+
     private static String fetchAlpineApkBinary(String repoSection, String packageName, String innerBinaryPath,
                                                String normalizedArch, File targetFile, String displayPrefix,
                                                int minBytes) throws Exception {
+        return fetchAlpineApkBinary(ALPINE_REPO_BASE, repoSection, packageName, innerBinaryPath,
+                normalizedArch, targetFile, displayPrefix, minBytes);
+    }
+
+    private static String fetchAlpineApkBinary(String repoBase, String repoSection, String packageName, String innerBinaryPath,
+                                               String normalizedArch, File targetFile, String displayPrefix,
+                                               int minBytes) throws Exception {
         String alpineArch = toAlpineArch(normalizedArch);
-        String repoUrl = ALPINE_REPO_BASE + repoSection + "/" + alpineArch + "/";
+        String repoUrl = repoBase + repoSection + "/" + alpineArch + "/";
         if (targetFile.getParentFile() != null && !targetFile.getParentFile().exists()) {
             targetFile.getParentFile().mkdirs();
         }
@@ -980,7 +1365,7 @@ public class DistroProvisioner {
         return hasHostCommand("command -v " + binName + " >/dev/null 2>&1");
     }
 
-    private static boolean hasHostCommand(String shellTest) {
+    public static boolean hasHostCommand(String shellTest) {
         try {
             Process p = new ProcessBuilder("/bin/sh", "-c", shellTest)
                     .redirectErrorStream(true)
@@ -989,6 +1374,21 @@ public class DistroProvisioner {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    public static DistroManifest resolveDistroSelection(String input) throws Exception {
+        List<DistroManifest> distros = DistroManager.getAvailableDistros();
+        String trimmed = input != null ? input.trim() : "";
+        if (!trimmed.isEmpty()) {
+            try {
+                int idx = Integer.parseInt(trimmed);
+                if (idx >= 1 && idx <= distros.size()) {
+                    return distros.get(idx - 1);
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return getManifestById(trimmed);
     }
 
     public static DistroManifest getManifestById(String id) throws Exception {
@@ -1036,7 +1436,7 @@ public class DistroProvisioner {
         throw new RuntimeException(I18n.t("provision.distro.not_found", query) + " [" + validIds + "]");
     }
 
-    private static void downloadFile(String url, Path target, String taskName) throws Exception {
+    public static void downloadFile(String url, Path target, String taskName) throws Exception {
         HttpClient client = HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.ALWAYS)
                 .connectTimeout(Duration.ofSeconds(15))

@@ -8,11 +8,17 @@ import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.mjt.box.boot.HardwareProber;
+import com.mjt.box.cli.MjtCliEngine;
 import com.mjt.box.config.ConfigManager;
+import com.mjt.box.config.MinecraftPlayerAccessManager;
 import com.mjt.box.config.MjtPaths;
+import com.mjt.box.config.ProotConfigManager;
 import com.mjt.box.config.StartupScriptManager;
 import com.mjt.box.engine.ProotOrchestrator;
 import com.mjt.box.i18n.I18n;
@@ -28,19 +34,42 @@ import com.mjt.box.ui.OutputLogger;
 public class ServerMain {
 
     public static void main(String[] args) {
+        MjtPaths.setPluginMode(false);
         MjtPaths.init(new File("."));
         ConfigManager.preloadSilent();
 
         String cliLang = extractCliLangArg(args);
         String resolvedLang = I18n.normalizeLocale(cliLang);
-        if (resolvedLang == null) {
-            resolvedLang = I18n.normalizeLocale(ConfigManager.get("language", "ask"));
+        if (resolvedLang != null) {
+            I18n.setLocale(resolvedLang);
+        } else {
+            String saved = I18n.normalizeLocale(ConfigManager.get("language", "ask"));
+            if (saved != null) {
+                I18n.setLocale(saved);
+                resolvedLang = saved;
+            } else {
+                I18n.setLocale(I18n.LANG_EN);
+            }
         }
+
+        // Standard CLI invocation: e.g. `java -jar mjt-box.jar mjtbox <subcmd>` or `--help`
+        int cliExit = MjtCliEngine.tryHandleStartupInvocation(args);
+        if (cliExit >= 0) {
+            System.exit(cliExit);
+            return;
+        }
+
+        boolean askedLanguagePrompt = false;
         if (resolvedLang == null) {
             resolvedLang = ConsoleMenu.selectLanguage();
+            askedLanguagePrompt = true;
         }
         I18n.setLocale(resolvedLang);
         I18n.ensureLangFiles();
+        ConfigManager.loadConfig();
+        if (askedLanguagePrompt || I18n.normalizeLocale(ConfigManager.get("language", "")) == null) {
+            ConfigManager.updateLanguageSetting(resolvedLang);
+        }
 
         String releaseLabel = DistroManager.getMjtBoxReleaseLabel();
         OutputLogger.banner(
@@ -54,13 +83,26 @@ public class ServerMain {
         OutputLogger.kv(I18n.t("app.datadir.label"), MjtPaths.MJT_DIR + "/ | config/ | " + I18n.EXTERNAL_LANG_DIR + "/");
         OutputLogger.lightRule();
 
-        ConfigManager.loadConfig();
         ServiceConfigManager.ensureConfigLayout();
         NetworkConfig.ensureConfigFile();
+        MinecraftPlayerAccessManager.ensureConfigFile();
         HardwareProber.verifyHostEnvironment();
         File startupFile = StartupScriptManager.ensureStartupFile();
         OutputLogger.info(I18n.t("app.startup.file",
                 startupFile.getPath(), StartupScriptManager.countExecutableLines()));
+
+        MjtCliEngine.startIpcServer();
+
+        for (String startupCmd : extractStartupCmdArgs(args)) {
+            MjtCliEngine.CliResult cmdRes = MjtCliEngine.executeLine(startupCmd, "startup-arg", "standalone");
+            if (!cmdRes.getOutput().isEmpty()) {
+                OutputLogger.plain(cmdRes.getOutput());
+            }
+            if ("stop-prompt".equals(cmdRes.getAction()) || "stop-console".equals(cmdRes.getAction())) {
+                MjtCliEngine.stopIpcServer();
+                return;
+            }
+        }
 
         try {
             String[] env = ensureEnvironmentProvisioned(true, null);
@@ -68,7 +110,7 @@ public class ServerMain {
             String targetShell = env[1];
 
             // ==========================================
-            // KHỞI ĐỘNG DỊCH VỤ TÍCH HỢP (SSH / SFTP / FTP) & MẠNG ẢO MJT
+            // BUILT-IN SERVICES (SSH / SFTP / FTP) & VIRTUAL NETWORK
             // ==========================================
             ServiceManager serviceManager = new ServiceManager();
             serviceManager.start();
@@ -77,16 +119,41 @@ public class ServerMain {
             VirtualNetworkManager networkManager = new VirtualNetworkManager(netConfig, serviceManager);
             networkManager.start();
 
+            MjtCliEngine.RuntimeHooks hooks = MjtCliEngine.getRuntimeHooks();
+            hooks.setServices(serviceManager, networkManager);
+
             printStartupSummary(serviceManager, networkManager, targetRootfs, targetShell);
 
             // ==========================================
-            // CHUYỂN GIAO CHO TẦNG ENGINE (+ XÁC NHẬN RESTART)
+            // ENGINE HANDOFF (+ RESTART CONFIRMATION)
             // ==========================================
             ProotOrchestrator engine = new ProotOrchestrator();
+            AtomicBoolean skipNextRestartConfirm = new AtomicBoolean(false);
+            AtomicBoolean stopRequestedByCli = new AtomicBoolean(false);
+            hooks.setOrchestrator(engine, targetRootfs, targetShell);
+            hooks.setCallbacks(
+                    skipConfirm -> {
+                        skipNextRestartConfirm.set(Boolean.TRUE.equals(skipConfirm));
+                        if (engine.isAlive()) {
+                            engine.stopEnvironment();
+                        }
+                    },
+                    () -> {
+                        stopRequestedByCli.set(true);
+                        if (engine.isAlive()) {
+                            engine.stopEnvironment();
+                        }
+                    });
+
             try {
                 boolean keepRunning = true;
                 while (keepRunning) {
                     engine.bootEnvironment(targetRootfs, targetShell);
+
+                    if (stopRequestedByCli.getAndSet(false)) {
+                        keepRunning = false;
+                        break;
+                    }
 
                     boolean requestedByCmd = StartupScriptManager.consumeRestartMarker();
                     if (requestedByCmd) {
@@ -95,15 +162,20 @@ public class ServerMain {
                         OutputLogger.info(I18n.t("app.prerun.ended"));
                     }
 
-                    if (askRestartConfirmation(System.in, System.out)) {
+                    boolean shouldRestart = skipNextRestartConfirm.getAndSet(false)
+                            || (requestedByCmd && !ConfigManager.isRestartConfirmationEnabled())
+                            || askRestartConfirmation(System.in, System.out);
+
+                    if (shouldRestart) {
                         OutputLogger.info(I18n.t("app.prerun.reloading"));
-                        ConfigManager.loadConfig();
+                        ConfigManager.reloadSilent();
                         String updatedLang = I18n.normalizeLocale(ConfigManager.get("language", ""));
                         if (updatedLang != null) {
                             I18n.setLocale(updatedLang);
                         }
                         I18n.ensureLangFiles();
                         StartupScriptManager.normalizeAndRead();
+                        networkManager.reloadAllNow();
                     } else {
                         keepRunning = false;
                     }
@@ -111,12 +183,29 @@ public class ServerMain {
             } finally {
                 networkManager.stop();
                 serviceManager.stop();
+                MjtCliEngine.stopIpcServer();
             }
 
         } catch (Exception e) {
-            System.err.println("\n[MJT-Fatal] " + I18n.t("app.fatal", e.getMessage()));
+            MjtCliEngine.stopIpcServer();
+            System.err.println("\n[MJTBox-Fatal] " + I18n.t("app.fatal", e.getMessage()));
             e.printStackTrace();
         }
+    }
+
+    private static List<String> extractStartupCmdArgs(String[] args) {
+        List<String> out = new ArrayList<>();
+        if (args == null) return out;
+        for (int i = 0; i < args.length; i++) {
+            String a = args[i];
+            if (a == null) continue;
+            if (a.startsWith("--cmd=") || a.startsWith("-cmd=")) {
+                out.add(a.substring(a.indexOf('=') + 1));
+            } else if (("--cmd".equals(a) || "-cmd".equals(a)) && i + 1 < args.length) {
+                out.add(args[++i]);
+            }
+        }
+        return out;
     }
 
     private static String extractCliLangArg(String[] args) {
@@ -177,6 +266,21 @@ public class ServerMain {
                     return false;
                 }
                 String trimmed = line.trim();
+                if (MjtCliEngine.isCliCommandLine(trimmed)) {
+                    MjtCliEngine.CliResult res = MjtCliEngine.executeLine(trimmed, "startup-prompt", "standalone");
+                    if (!res.getOutput().isEmpty()) {
+                        out.println(res.getOutput());
+                    }
+                    if ("restart-prompt".equals(res.getAction())) {
+                        return true;
+                    }
+                    if ("stop-prompt".equals(res.getAction())) {
+                        return false;
+                    }
+                    out.print(I18n.t("app.confirm.prompt"));
+                    out.flush();
+                    continue;
+                }
                 if (trimmed.isEmpty() || StartupScriptManager.isNegative(trimmed)) {
                     return false;
                 }
@@ -196,6 +300,12 @@ public class ServerMain {
      * Dùng chung cho cả chế độ Standalone và chế độ Plugin (Paper).
      */
     public static String[] ensureEnvironmentProvisioned(boolean allowInteractiveMenu, String fallbackDistroId)
+            throws Exception {
+        return ensureEnvironmentProvisioned(allowInteractiveMenu, fallbackDistroId, false);
+    }
+
+    public static String[] ensureEnvironmentProvisioned(boolean allowInteractiveMenu, String fallbackDistroId,
+                                                        boolean forceSwitchIfDifferent)
             throws Exception {
         File profile = MjtPaths.resolveProfileFile();
         String targetRootfs = null;
@@ -220,7 +330,21 @@ public class ServerMain {
             DistroProvisioner.ensureCompatibleProotIfPresent();
             File prootBinary = DistroProvisioner.resolveProotExecutable(false);
 
-            if (DistroProvisioner.isRootfsHealthy(rootfsDir, targetShell)
+            boolean requestedOtherDistro = false;
+            if (forceSwitchIfDifferent && fallbackDistroId != null && !fallbackDistroId.trim().isEmpty()) {
+                try {
+                    String requestedId = DistroProvisioner.getManifestById(fallbackDistroId.trim()).getId();
+                    String expectedSuffix = "/" + requestedId + "-fs";
+                    if (!targetRootfs.endsWith(expectedSuffix) && !(requestedId + "-fs").equals(targetRootfs)) {
+                        requestedOtherDistro = true;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+
+            if (requestedOtherDistro) {
+                needsProvisioning = true;
+            } else if (DistroProvisioner.isRootfsHealthy(rootfsDir, targetShell)
                     && prootBinary != null && prootBinary.exists() && prootBinary.length() > 0) {
                 needsProvisioning = false;
                 OutputLogger.success(I18n.t("app.profile.valid", targetRootfs));
@@ -237,7 +361,9 @@ public class ServerMain {
             String autoBootConfig = ConfigManager.get("auto-boot-os", "");
             String distroId;
 
-            if (!autoBootConfig.isEmpty()) {
+            if (forceSwitchIfDifferent && fallbackDistroId != null && !fallbackDistroId.trim().isEmpty()) {
+                distroId = fallbackDistroId.trim();
+            } else if (!autoBootConfig.isEmpty()) {
                 OutputLogger.info(I18n.t("app.autoboot.active", autoBootConfig));
                 distroId = autoBootConfig;
             } else if (allowInteractiveMenu) {

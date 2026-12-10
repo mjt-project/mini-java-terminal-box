@@ -92,7 +92,7 @@ public class ServiceConfig {
     public String getPromptSymbol() { return promptSymbol; }
 
     /**
-     * Trả về tên máy chủ hiển thị trên dấu nhắc SSH (nếu cấu hình hostname trong service.conf),
+     * Trả về tên máy chủ hiển thị trên dấu nhắc SSH (nếu cấu hình Hostname trong config/service/sshd.conf),
      * mặc định là {@code mjt-box} (không hiển thị địa chỉ IP).
      */
     public String resolvePromptHost() {

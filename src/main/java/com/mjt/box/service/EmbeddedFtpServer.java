@@ -1,6 +1,9 @@
 package com.mjt.box.service;
 
 import com.mjt.box.i18n.I18n;
+import com.mjt.box.service.DaemonConfigs.AccountDirectoryConfig;
+import com.mjt.box.service.DaemonConfigs.AccountEntry;
+import com.mjt.box.service.DaemonConfigs.FtpDaemonConfig;
 import com.mjt.box.ui.OutputLogger;
 import org.apache.ftpserver.ConnectionConfigFactory;
 import org.apache.ftpserver.DataConnectionConfigurationFactory;
@@ -46,6 +49,8 @@ public class EmbeddedFtpServer {
     private static final String DEFAULT_PASSIVE_PORTS = "21200-21250";
 
     private final ServiceConfig config;
+    private final FtpDaemonConfig ftpDaemonConfig;
+    private final AccountDirectoryConfig accountConfig;
     private final Set<Integer> excludedPorts;
 
     private FtpServer ftpServer;
@@ -54,7 +59,18 @@ public class EmbeddedFtpServer {
     private volatile boolean running = false;
 
     public EmbeddedFtpServer(ServiceConfig config, Set<Integer> excludedPorts) {
+        this(config, ServiceConfigManager.loadFtpDaemonConfig(), null, excludedPorts);
+    }
+
+    public EmbeddedFtpServer(ServiceConfig config, FtpDaemonConfig ftpDaemonConfig, Set<Integer> excludedPorts) {
+        this(config, ftpDaemonConfig, null, excludedPorts);
+    }
+
+    public EmbeddedFtpServer(ServiceConfig config, FtpDaemonConfig ftpDaemonConfig,
+                             AccountDirectoryConfig accountConfig, Set<Integer> excludedPorts) {
         this.config = config;
+        this.ftpDaemonConfig = ftpDaemonConfig != null ? ftpDaemonConfig : FtpDaemonConfig.defaults();
+        this.accountConfig = accountConfig;
         this.excludedPorts = excludedPorts != null ? excludedPorts : Collections.emptySet();
     }
 
@@ -121,22 +137,27 @@ public class EmbeddedFtpServer {
         FtpServerFactory serverFactory = new FtpServerFactory();
 
         ConnectionConfigFactory connCfg = new ConnectionConfigFactory();
-        int maxLogins = config.getMaxSessions() > 0 ? config.getMaxSessions() : 100;
+        int maxLogins = config.getMaxSessions() > 0 ? config.getMaxSessions() : ftpDaemonConfig.getMaxLogins();
         connCfg.setMaxLogins(maxLogins);
-        connCfg.setMaxThreads(64);
-        connCfg.setMaxLoginFailures(10);
-        connCfg.setLoginFailureDelay(200);
+        connCfg.setMaxThreads(ftpDaemonConfig.getMaxThreads());
+        connCfg.setMaxLoginFailures(ftpDaemonConfig.getMaxLoginFailures());
+        connCfg.setLoginFailureDelay(ftpDaemonConfig.getLoginFailureDelayMs());
         connCfg.setAnonymousLoginEnabled(config.isAllowAnonymous());
-        connCfg.setMaxAnonymousLogins(20);
+        connCfg.setMaxAnonymousLogins(ftpDaemonConfig.getMaxAnonymousLogins());
         serverFactory.setConnectionConfig(connCfg.createConnectionConfig());
 
         ListenerFactory listenerFactory = new ListenerFactory();
         listenerFactory.setPort(port);
+        if (ftpDaemonConfig.getIdleTimeoutSec() > 0) {
+            listenerFactory.setIdleTimeout(ftpDaemonConfig.getIdleTimeoutSec());
+        }
         if (!"0.0.0.0".equals(bindIp)) {
             listenerFactory.setServerAddress(bindIp);
         }
 
         DataConnectionConfigurationFactory dataCfg = new DataConnectionConfigurationFactory();
+        dataCfg.setIdleTime(ftpDaemonConfig.getDataIdleTimeoutSec());
+        dataCfg.setActiveEnabled(ftpDaemonConfig.isActiveEnabled());
         String passivePorts = "auto".equalsIgnoreCase(config.getPassivePorts())
                 ? DEFAULT_PASSIVE_PORTS
                 : config.getPassivePorts();
@@ -145,13 +166,13 @@ public class EmbeddedFtpServer {
         if (extAddr != null && !extAddr.isEmpty()) {
             dataCfg.setPassiveExternalAddress(extAddr);
             dataCfg.setPassiveAddress("0.0.0.0");
-            dataCfg.setPassiveIpCheck(false);
+            dataCfg.setPassiveIpCheck(ftpDaemonConfig.isPassiveIpCheck());
         } else if (config.isSmartPlexRoute() || "0.0.0.0".equals(bindIp)) {
             dataCfg.setPassiveAddress("0.0.0.0");
-            dataCfg.setPassiveIpCheck(false);
+            dataCfg.setPassiveIpCheck(ftpDaemonConfig.isPassiveIpCheck());
         } else {
             dataCfg.setPassiveAddress(bindIp);
-            dataCfg.setPassiveIpCheck(false);
+            dataCfg.setPassiveIpCheck(ftpDaemonConfig.isPassiveIpCheck());
         }
         listenerFactory.setDataConnectionConfiguration(dataCfg.createDataConnectionConfiguration());
 
@@ -162,7 +183,7 @@ public class EmbeddedFtpServer {
         fsFactory.setCreateHome(true);
         serverFactory.setFileSystem(fsFactory);
 
-        serverFactory.setUserManager(new MjtFtpUserManager(config, rootDir));
+        serverFactory.setUserManager(new MjtFtpUserManager(config, ftpDaemonConfig, accountConfig, rootDir));
 
         serverFactory.setFtplets(Collections.singletonMap("mjtLogger", new DefaultFtplet() {
             @Override
@@ -223,24 +244,40 @@ public class EmbeddedFtpServer {
     }
 
     /**
-     * Trình quản lý người dùng FTP trong bộ nhớ, đọc trực tiếp từ config/service.conf.
+     * Trình quản lý người dùng FTP trong bộ nhớ, đọc từ config/service/ (account.conf & ftp.conf).
      */
     private static class MjtFtpUserManager implements UserManager {
 
         private final ServiceConfig cfg;
+        private final FtpDaemonConfig ftpDaemonConfig;
+        private final AccountDirectoryConfig accountConfig;
         private final Path rootDir;
 
-        MjtFtpUserManager(ServiceConfig cfg, Path rootDir) {
+        MjtFtpUserManager(ServiceConfig cfg, FtpDaemonConfig ftpDaemonConfig,
+                          AccountDirectoryConfig accountConfig, Path rootDir) {
             this.cfg = cfg;
+            this.ftpDaemonConfig = ftpDaemonConfig;
+            this.accountConfig = accountConfig;
             this.rootDir = rootDir;
         }
 
-        private BaseUser buildConfiguredUser(String name, boolean writeAllowed) {
+        private Path resolveAccountRoot(AccountEntry acc) {
+            if (ftpDaemonConfig != null && !ftpDaemonConfig.getRootDirOverride().isEmpty()) {
+                return rootDir;
+            }
+            if (acc != null && !acc.getRootDir().isEmpty() && !"auto".equalsIgnoreCase(acc.getRootDir())) {
+                return ServiceConfigManager.resolveRootPath(acc.getRootDir(), "FTP:" + acc.getUsername());
+            }
+            return rootDir;
+        }
+
+        private BaseUser buildConfiguredUser(String name, Path homePath, boolean writeAllowed) {
             BaseUser user = new BaseUser();
             user.setName(name);
             user.setEnabled(true);
-            user.setHomeDirectory(rootDir.toAbsolutePath().toString());
-            user.setMaxIdleTime(300);
+            user.setHomeDirectory(homePath.toAbsolutePath().toString());
+            user.setMaxIdleTime(ftpDaemonConfig != null && ftpDaemonConfig.getIdleTimeoutSec() > 0
+                    ? ftpDaemonConfig.getIdleTimeoutSec() : 300);
 
             List<Authority> authorities = new ArrayList<>();
             int maxLogins = cfg.getMaxSessions();
@@ -258,11 +295,18 @@ public class EmbeddedFtpServer {
             if (username == null) {
                 return null;
             }
-            if (cfg.hasValidPasswordCredentials() && cfg.getUsername().equals(username)) {
-                return buildConfiguredUser(cfg.getUsername(), !cfg.isReadOnly());
+            if (accountConfig != null && !accountConfig.getAccounts().isEmpty()) {
+                for (AccountEntry acc : accountConfig.getAccounts()) {
+                    if (acc.isAllowFtp() && acc.hasValidPasswordCredentials() && acc.getUsername().equals(username)) {
+                        return buildConfiguredUser(acc.getUsername(), resolveAccountRoot(acc),
+                                !cfg.isReadOnly() && !acc.isReadOnly());
+                    }
+                }
+            } else if (cfg.hasValidPasswordCredentials() && cfg.getUsername().equals(username)) {
+                return buildConfiguredUser(cfg.getUsername(), rootDir, !cfg.isReadOnly());
             }
             if (cfg.isAllowAnonymous() && "anonymous".equalsIgnoreCase(username)) {
-                return buildConfiguredUser("anonymous", false);
+                return buildConfiguredUser("anonymous", rootDir, false);
             }
             return null;
         }
@@ -270,7 +314,13 @@ public class EmbeddedFtpServer {
         @Override
         public String[] getAllUserNames() {
             List<String> names = new ArrayList<>();
-            if (cfg.hasValidPasswordCredentials()) {
+            if (accountConfig != null && !accountConfig.getAccounts().isEmpty()) {
+                for (AccountEntry acc : accountConfig.getAccounts()) {
+                    if (acc.isAllowFtp() && acc.hasValidPasswordCredentials()) {
+                        names.add(acc.getUsername());
+                    }
+                }
+            } else if (cfg.hasValidPasswordCredentials()) {
                 names.add(cfg.getUsername());
             }
             if (cfg.isAllowAnonymous()) {
@@ -298,7 +348,7 @@ public class EmbeddedFtpServer {
         public User authenticate(Authentication authentication) throws AuthenticationFailedException {
             if (authentication instanceof AnonymousAuthentication) {
                 if (cfg.isAllowAnonymous()) {
-                    return buildConfiguredUser("anonymous", false);
+                    return buildConfiguredUser("anonymous", rootDir, false);
                 }
                 throw new AuthenticationFailedException(I18n.t("ftp.no_anon"));
             }
@@ -306,13 +356,28 @@ public class EmbeddedFtpServer {
                 UsernamePasswordAuthentication up = (UsernamePasswordAuthentication) authentication;
                 String user = up.getUsername();
                 String pass = up.getPassword();
-                if (user != null && pass != null && cfg.hasValidPasswordCredentials()) {
-                    byte[] u1 = cfg.getUsername().getBytes(StandardCharsets.UTF_8);
-                    byte[] u2 = user.getBytes(StandardCharsets.UTF_8);
-                    byte[] p1 = cfg.getPassword().getBytes(StandardCharsets.UTF_8);
-                    byte[] p2 = pass.getBytes(StandardCharsets.UTF_8);
-                    if (MessageDigest.isEqual(u1, u2) && MessageDigest.isEqual(p1, p2)) {
-                        return buildConfiguredUser(cfg.getUsername(), !cfg.isReadOnly());
+                if (user != null && pass != null) {
+                    if (accountConfig != null && !accountConfig.getAccounts().isEmpty()) {
+                        for (AccountEntry acc : accountConfig.getAccounts()) {
+                            if (acc.isAllowFtp() && acc.hasValidPasswordCredentials()) {
+                                byte[] u1 = acc.getUsername().getBytes(StandardCharsets.UTF_8);
+                                byte[] u2 = user.getBytes(StandardCharsets.UTF_8);
+                                byte[] p1 = acc.getPassword().getBytes(StandardCharsets.UTF_8);
+                                byte[] p2 = pass.getBytes(StandardCharsets.UTF_8);
+                                if (MessageDigest.isEqual(u1, u2) && MessageDigest.isEqual(p1, p2)) {
+                                    return buildConfiguredUser(acc.getUsername(), resolveAccountRoot(acc),
+                                            !cfg.isReadOnly() && !acc.isReadOnly());
+                                }
+                            }
+                        }
+                    } else if (cfg.hasValidPasswordCredentials()) {
+                        byte[] u1 = cfg.getUsername().getBytes(StandardCharsets.UTF_8);
+                        byte[] u2 = user.getBytes(StandardCharsets.UTF_8);
+                        byte[] p1 = cfg.getPassword().getBytes(StandardCharsets.UTF_8);
+                        byte[] p2 = pass.getBytes(StandardCharsets.UTF_8);
+                        if (MessageDigest.isEqual(u1, u2) && MessageDigest.isEqual(p1, p2)) {
+                            return buildConfiguredUser(cfg.getUsername(), rootDir, !cfg.isReadOnly());
+                        }
                     }
                 }
             }

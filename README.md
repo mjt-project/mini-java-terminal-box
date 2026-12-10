@@ -1,189 +1,254 @@
 # MJT Box
 
-[![Version](https://img.shields.io/badge/version-release%20v0.2.2-blue.svg)](CHANGELOG.md)
-[![Status](https://img.shields.io/badge/status-active%20development-yellow.svg)](#trạng-thái-phát-triển)
-[![Java](https://img.shields.io/badge/Java-11%2B-orange.svg)](#yêu-cầu-hệ-thống)
-[![Mode](https://img.shields.io/badge/mode-Standalone%20%7C%20Paper%20Plugin-success.svg)](#cài-đặt-và-khởi-chạy)
+[![Version](https://img.shields.io/badge/version-beta%20v0.3.0-blue.svg)](CHANGELOG.md)
+[![Status](https://img.shields.io/badge/status-active%20development-yellow.svg)](#development-status)
+[![Java](https://img.shields.io/badge/Java-11%2B-orange.svg)](#system-requirements)
+[![Mode](https://img.shields.io/badge/mode-Standalone%20%7C%20Paper%20Plugin-success.svg)](#installation-and-startup)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-**MJT Box** là nền tảng điều phối hệ thống (Orchestrator) viết bằng Java 11+, đóng gói thành một tệp JAR duy nhất tích hợp sẵn **PRoot Linux Sandbox**, **Smart Multiplexer (HTTP/TCP/UDP/Minecraft)** và bộ dịch vụ **SSH / SFTP / FTP**. Hỗ trợ chạy **độc lập (Standalone)** hoặc nhúng trực tiếp như một **Plugin cho Bukkit / Paper / Spigot / Purpur** trên máy chủ tự quản.
+**MJT Box** is a Java 11+ system orchestrator packaged as a single executable JAR with an integrated **PRoot Linux Sandbox**, **Smart Multiplexer (HTTP/TCP/UDP/Minecraft)**, and built-in **SSH / SFTP / FTP** servers. It supports running in **Standalone mode** or embedded directly as a **Bukkit / Paper / Spigot / Purpur plugin** on self-managed servers.
 
 > [!CAUTION]
-> **Miễn trừ trách nhiệm & Cảnh báo Điều khoản Hosting (GPLv3):**
-> - **Dễ bị khóa tài khoản (ban) trên Shared Hosting Minecraft:** Nhiều nhà cung cấp hosting Minecraft / bảng điều khiển thuê ngoài **nghiêm cấm** chạy shell Linux tùy ý (PRoot), máy chủ SSH/SFTP/FTP nhúng, web server hoặc dồn kênh đa giao thức trên cổng game. Người dùng **phải tự kiểm tra và tuân thủ Điều khoản Dịch vụ (ToS / AUP)** của nhà cung cấp hạ tầng trước khi sử dụng.
-> - **Phạm vi hợp pháp:** Dự án chỉ dành cho **VPS riêng, máy chủ vật lý tự quản, container/homelab cá nhân hoặc môi trường thử nghiệm thuộc quyền kiểm soát hợp pháp của bạn**. Nghiêm cấm sử dụng để vượt giới hạn hợp đồng, lạm dụng tài nguyên hoặc thực hiện hành vi trái pháp luật tùy theo quy định từng quốc gia.
-> - **Theo Điều 15, 16 và 17 của GNU GPLv3:** Phần mềm được cung cấp nguyên trạng (**"AS IS"**) không có bất kỳ bảo đảm nào; tác giả và cộng tác viên **không chịu trách nhiệm** đối với mọi thiệt hại, mất dữ liệu, việc bị nhà cung cấp dịch vụ đình chỉ/ban tài khoản hay trách nhiệm pháp lý phát sinh do người dùng tự ý triển khai (xem chi tiết tại mục [Miễn trừ trách nhiệm & Mục đích sử dụng](#miễn-trừ-trách-nhiệm--mục-đích-sử-dụng-gplv3)).
+> **Disclaimer & Hosting Terms of Service Notice (GPLv3):**
+> - **Account Suspension / Ban Risk on Shared Minecraft Hosting:** Many commercial Minecraft hosting providers and managed game panels **strictly prohibit** running arbitrary Linux shells (PRoot), embedded SSH/SFTP/FTP servers, web servers, or multi-protocol multiplexing on the game port. Users **must independently review and comply with the Terms of Service (ToS / AUP)** of their infrastructure provider before deploying this software.
+> - **Permitted Scope:** This project is intended strictly for **self-managed VPS instances, dedicated servers, personal containers/homelabs, or authorized test environments under your lawful control**. Use to circumvent hosting quotas, abuse shared resources, or conduct unlawful activities under any jurisdiction is strictly prohibited.
+> - **Per GNU GPLv3 Sections 15, 16, and 17:** This software is provided **"AS IS"** without warranty of any kind; the authors and contributors assume **no liability** for damages, data loss, provider account suspension/termination, or legal consequences arising from user deployment (see [Disclaimer & Acceptable Use (GPLv3)](#disclaimer--acceptable-use-gplv3)).
 
 > [!WARNING]
-> **Dự án đang trong giai đoạn phát triển tích cực (Early / Active Development).**
-> Phần mềm có thể chưa ổn định trên một số môi trường đặc thù và cấu trúc cấu hình hoặc hành vi tính năng có thể tiếp tục được điều chỉnh giữa các phiên bản. Nếu phát hiện lỗi hoặc sự cố, vui lòng gửi báo cáo chi tiết tại mục [Báo lỗi & Đóng góp](#báo-lỗi--đóng-góp).
+> **Active / Early Development:**
+> Behavior, stability on restricted environments, and configuration layouts may evolve across releases. If you encounter issues, please submit a detailed report under [Reporting Issues & Contributing](#reporting-issues--contributing).
 
 ---
 
-## Miễn trừ trách nhiệm & Mục đích sử dụng (GPLv3)
+## Disclaimer & Acceptable Use (GPLv3)
 
-**MJT Box** được phát hành theo giấy phép **GNU General Public License v3.0 ([LICENSE](LICENSE))**. Khi tải về, biên dịch hoặc vận hành dự án này, bạn đồng ý với các nguyên tắc sau:
+**MJT Box** is licensed under the **GNU General Public License v3.0 ([LICENSE](LICENSE))**. By downloading, compiling, or running this project, you acknowledge and agree to the following:
 
-1. **Không bảo hành (GPLv3 — Section 15 — Disclaimer of Warranty):**
-   Phần mềm được cung cấp nguyên trạng (*"AS IS"*), không kèm theo bất kỳ bảo đảm rõ ràng hay ngụ ý nào về tính ổn định, bảo mật, khả năng thương mại hay mức độ phù hợp cho một mục đích cụ thể. Toàn bộ rủi ro về chất lượng và vận hành do người dùng tự chịu.
-2. **Giới hạn trách nhiệm (GPLv3 — Sections 16 & 17 — Limitation of Liability):**
-   Trong mọi trường hợp (trừ khi luật bắt buộc quy định khác), tác giả, chủ sở hữu bản quyền và các cộng tác viên **không chịu trách nhiệm** đối với bất kỳ thiệt hại trực tiếp, gián tiếp, ngẫu nhiên hay hệ quả nào phát sinh từ việc sử dụng hoặc không thể sử dụng phần mềm — bao gồm nhưng không giới hạn ở: mất dữ liệu, gián đoạn máy chủ, bị khóa tài khoản dịch vụ (ban), hoặc tranh chấp với bên thứ ba.
-3. **Tuân thủ Điều khoản Dịch vụ (ToS) của Nhà cung cấp Hosting & Game Panel:**
-   - **Không dùng để lách giới hạn thuê bao:** Chức năng `PRoot`, nhúng `SSH/SFTP/FTP`, `Smart Multiplexer` hay chạy dịch vụ phụ chỉ hợp lệ khi bạn sở hữu hoặc có quyền quản trị hệ thống đối với **VPS, Dedicated Server, Homelab hoặc Docker/NAT Container tự quản**.
-   - **Rủi ro trên Shared Minecraft Hosting:** Rất nhiều nhà cung cấp hosting Minecraft cấm tuyệt đối việc mở tiến trình Linux nền, shell từ xa hoặc nhận kết nối ngoài giao thức Minecraft trên cổng được cấp. Nếu bạn cố tình cài đặt trên hệ thống cấm các hành vi này, tài khoản của bạn có thể bị khóa hoặc chấm dứt hợp đồng ngay lập tức — **tác giả không chịu trách nhiệm và không hỗ trợ vượt qua rào cản bảo mật hay ToS của bất kỳ đơn vị hosting nào**.
-4. **Tuân thủ pháp luật địa phương:**
-   Người dùng phải tự đảm bảo việc vận hành máy chủ, mã hóa kết nối, lưu trữ dữ liệu và chuyển tiếp cổng tuân thủ đầy đủ quy định pháp luật tại quốc gia/khu vực của mình. Nghiêm cấm lợi dụng mã nguồn cho mục đích xâm nhập trái phép, phát tán mã độc, tấn công mạng hoặc dịch vụ trung gian trái phép.
-5. **Khuyến nghị bảo mật khi triển khai:**
-   - Nếu chạy dưới dạng Plugin trên máy chủ công cộng mà **không cần** điều khiển từ xa hoặc shell, hãy đặt `ssh-enable=false`, `sftp-enable=false`, `ftp-enable=false` trong `config/service.conf` và giới hạn `bind_address` về `127.0.0.1` trong `config/network.json`.
-   - Luôn đổi mật khẩu tự sinh mặc định, ưu tiên dùng khóa SSH (`authorized-keys-file`), không chia sẻ tệp `config/service.conf` công khai.
-
----
-
-## Trạng thái phát triển
-
-- **Nền tảng hỗ trợ chính**: Hiện tại **Linux** (Linux thuần, Docker/Panel, WSL, Termux) là nhánh hỗ trợ chính và hoạt động ổn định nhất. **Windows và macOS hiện chưa được hỗ trợ chính thức** *(trên Windows, vui lòng chạy thông qua **WSL**)*.
-- **Tính ổn định**: Các tính năng cốt lõi (`PRoot`, `SSH/SFTP/FTP`, `Smart Multiplexer`) đang được hoàn thiện và thử nghiệm liên tục; có thể phát sinh lỗi không mong muốn trên một số hệ điều hành/panel giới hạn quyền.
-- **Khả năng thay đổi**: Định dạng tệp cấu hình (`config/network.json`, `config/service.conf`) và cơ chế định tuyến có thể thay đổi ở các bản phát hành kế tiếp *(dù hệ thống luôn cố gắng hỗ trợ tự động di chuyển cấu hình cũ)*.
-- **Khuyến nghị sử dụng**:
-  - Sao lưu định kỳ dữ liệu quan trọng, `config/` và `.mjt-box/roots/` trước khi nâng cấp phiên bản mới.
-  - Cân nhắc kỹ và kiểm thử trước khi dùng cho hệ thống **Production** quan trọng.
-  - Đổi mật khẩu mặc định trong `config/service.conf` ngay sau lần khởi chạy đầu tiên.
+1. **Disclaimer of Warranty (GPLv3 — Section 15):**
+   The software is provided *"AS IS"*, without any express or implied warranties of stability, security, merchantability, or fitness for a particular purpose. The entire risk as to quality and performance rests with you.
+2. **Limitation of Liability (GPLv3 — Sections 16 & 17):**
+   In no event (unless required by applicable law) shall the authors, copyright holders, or contributors be liable for any direct, indirect, incidental, special, or consequential damages arising out of the use or inability to use the software — including but not limited to data loss, server downtime, hosting account suspension/termination, or third-party disputes.
+3. **Compliance with Hosting & Game Panel Terms of Service:**
+   - **No Plan Circumvention:** Features such as `PRoot`, embedded `SSH/SFTP/FTP`, `Smart Multiplexer`, and auxiliary service routing are intended solely for **VPS instances, dedicated servers, homelabs, or self-hosted Docker/NAT containers** that you own or have explicit administrative authorization to operate.
+   - **Shared Minecraft Hosting Risk:** Most shared Minecraft hosts forbid background Linux processes, remote shells, or accepting non-Minecraft traffic on assigned game ports. Deploying MJT Box where prohibited can result in immediate service termination — **the authors accept no responsibility and will not assist in bypassing any provider security control or ToS restriction**.
+4. **Local Law Compliance:**
+   You are solely responsible for ensuring that server operation, encrypted tunnels, data storage, and port forwarding comply with all applicable local, national, and international laws. Using this source code for unauthorized access, malware distribution, network attacks, or unauthorized relaying is strictly forbidden.
+5. **Deployment Security Recommendations:**
+   - When running as a Plugin on a public server where remote shell or file services are **not required**, set `ssh=false`, `sftp=false`, and `ftp=false` in `config/service/account.conf` and restrict `bind_address` to `127.0.0.1` in `config/network.json`.
+   - Always replace the auto-generated default password immediately, prefer SSH public-key authentication (`authorized-keys-file`), and never share `config/service/account.conf` or `config/service/` credentials publicly.
 
 ---
 
-## Yêu cầu hệ thống
+## Development Status
 
-| Thành phần | Yêu cầu | Ghi chú |
+- **Primary Supported Platform:** **Linux** (native Linux, Docker/panels, WSL, Termux) is currently the primary supported branch and runs with full stability. **Windows and macOS are not natively supported yet** *(on Windows, please run via **WSL**)*.
+- **Stability:** Core subsystems (`PRoot`, `SSH/SFTP/FTP`, `Smart Multiplexer`) are actively tested and refined; unexpected issues may still occur on highly restricted OS images or panels.
+- **Compatibility:** Configuration schemas (`config/network.json`, `config/general.conf`, `config/proot-config.conf`, `config/service/`) and routing behavior may evolve in upcoming releases *(automatic migration from legacy config layouts is maintained whenever possible)*.
+- **Best Practices:**
+  - Back up important data, `config/`, and `.mjt-box/roots/` regularly before upgrading.
+  - Evaluate and test thoroughly before relying on MJT Box in critical **production** environments.
+  - Change the auto-generated password in `config/service/account.conf` right after first startup.
+
+---
+
+## System Requirements
+
+| Component | Requirement | Notes |
 |---|---|---|
-| **Java Runtime** | Java **11+** *(khuyên dùng 17+)* | Hoặc chạy `./start.sh` trên Linux để tự tải Portable JRE |
-| **Build từ mã nguồn** | Maven **3.8+** | JDK 11 trở lên |
-| **Hệ điều hành hỗ trợ** | **Linux** *(Native, Docker/Panel, WSL, Termux)* | Nhánh hỗ trợ chính, hoạt động đầy đủ (`PRoot` + Mạng ảo + `SSH/SFTP/FTP`). **Windows** & **macOS** hiện **chưa hỗ trợ** *(trên Windows hãy dùng qua WSL)* |
+| **Java Runtime** | Java **11+** *(17+ recommended)* | Or run `./start.sh` on Linux to auto-download a Portable JRE |
+| **Minecraft Server (Plugin Mode)** | **Minecraft Java 1.14+** (`api-version: 1.14`) | Bukkit / CraftBukkit / Spigot / Paper / Purpur running on **Java 11+** *(Folia not supported)* |
+| **Build from Source** | Maven **3.8+** | JDK 11 or newer |
+| **Supported OS** | **Linux** *(Native, Docker/Panel, WSL, Termux)* | Primary branch with full feature support (`PRoot` + Virtual Network + `SSH/SFTP/FTP`). Native **Windows** & **macOS** are **not supported yet** *(use WSL on Windows)* |
 
 ---
 
-## Cài đặt và Khởi chạy
+## Installation and Startup
 
-### 1. Build từ mã nguồn
+### 1. Build from Source
 
 ```bash
 mvn clean test package
 ```
 
-Tệp shaded JAR hoàn chỉnh được xuất tại:
+The shaded fat JAR is produced at:
 
 ```text
-target/mjt-box-release-0.2.2.jar
+target/mjt-box-beta-0.3.0.jar
 ```
 
-> Có thể đổi tên thành `server.jar` nếu chạy trên môi trường container tự quản yêu cầu tên tệp cố định.
+> You may rename this JAR (for example to `server.jar`) if your self-managed container panel expects a fixed filename.
 
-### 2. Chạy ở chế độ Standalone
+### 2. Run in Standalone Mode
 
-**Trên Linux / WSL / Termux:**
+**On Linux / WSL / Termux:**
 
 ```bash
 chmod +x start.sh
 ./start.sh nogui
 ```
 
-**Hoặc chạy trực tiếp bằng Java:**
+**Or invoke Java directly:**
 
 ```bash
-java -jar target/mjt-box-release-0.2.2.jar nogui
+java -jar target/mjt-box-beta-0.3.0.jar nogui
 ```
 
-> Tùy chọn bỏ qua menu chọn ngôn ngữ khi khởi động: thêm `--lang=en` hoặc `--lang=vi` (hoặc đặt `language=en|vi` trong `mjt.conf`).
+> Optional: skip the startup language prompt by passing `--lang=en` or `--lang=vi` (or setting `language=en` / `language=vi` in `mjt.conf`).
 
-Khi khởi chạy lần đầu, MJT Box hỏi chọn ngôn ngữ (`1. English` / `2. Tiếng Việt`), tự sinh `mjt.conf`, `startup-commands.sh`, thư mục `config/` (`service.conf`, `network.json`, `lang/en.properties`, `lang/vi.properties`) và thư mục runtime `.mjt-box/`.
+On first launch, MJT Box prompts **once** for interface language selection (`en` / `vi`), saves your selection to `config/general.conf` (subsequent launches skip the prompt — edit `config/general.conf` or run `mjtbox lang` to change anytime), generates `startup-commands.sh`, the `config/` directory (`general.conf`, `proot-config.conf`, `service/account.conf`, `service/sshd.conf`, `service/sftp.conf`, `service/ftp.conf`, `network.json`, `lang/en.properties`, `lang/vi.properties`), removes obsolete `config/service.conf` / `config/server.conf` files, and initializes `.mjt-box/`.
 
-### 3. Chế độ Minecraft Paper Plugin
-1. Chép `target/mjt-box-release-0.2.2.jar` vào thư mục `plugins/` và khởi động server.
-2. Thư mục dữ liệu plugin nằm tại `plugins/MJTBox/` (hoặc thư mục dữ liệu plugin tương ứng theo cấu hình máy chủ Paper/Spigot của bạn).
-3. Các lệnh quản trị (quyền `mjt.admin`, mặc định OP):
-   - `/mjt status` — xem trạng thái mạng ảo, PRoot và đường dẫn `startup-commands.sh`
-   - `/mjt setup [ubuntu-22.04|alpine-3.24|debian-bullseye]` — tải và khởi tạo PRoot Linux
-   - `/mjt exec <lệnh>` / `/mjt log [số dòng]` — chạy lệnh shell và xem log PRoot
-   - `/mjt restart` → `/mjt confirm` hoặc `/mjt cancel` — xác nhận Có/Không trước khi khởi động lại PRoot
-   - `/mjt reload` / `/mjt lang <en|vi>` / `/mjt stop-os` — nạp lại cấu hình / đổi ngôn ngữ hiển thị / dừng container PRoot
+### CLI Commands (`mjtbox`)
+
+Standardized CLI commands prefixed with `mjtbox` work consistently **during startup** (both as JAR launch arguments and at interactive startup prompts), **inside a running PRoot / SSH session**, and in **Paper/Spigot (`/mjtbox`)**:
+
+```bash
+java -jar target/mjt-box-beta-0.3.0.jar mjtbox help
+java -jar target/mjt-box-beta-0.3.0.jar mjtbox proot check
+```
+
+| Command | Description |
+|---|---|
+| `mjtbox help` / `version` | Show CLI command reference or MJT Box / Java / host / PRoot versions |
+| `mjtbox status` | Inspect language, PRoot version/channel, SSH/SFTP/FTP, and SmartPlex status |
+| `mjtbox setup [distro\|number] [--yes]` | Check rootfs: prompt & install PRoot + rootfs on first run, or confirm clean wipe & reinstall of PRoot + rootfs only (checking latest PRoot update) |
+| `mjtbox access <show\|add\|remove>` | View, authorize, or revoke players in `config/minecraft-player-access.json` allowed to run `/mjtbox` in-game |
+| `mjtbox reload` | Reload `config/general.conf`, `config/proot-config.conf`, `startup-commands.sh`, `config/service/`, `config/minecraft-player-access.json`, and `config/network.json` |
+| `mjtbox restart [--yes\|-y]` | Restart PRoot and re-run `startup-commands.sh` (skips confirmation with `--yes`) |
+| `mjtbox stop` | Stop the active PRoot session cleanly |
+| `mjtbox lang <en\|vi\|ask>` | Switch display language in `config/general.conf` (or reset to `ask`) |
+| `mjtbox setting [list\|get\|set]` | View or update any setting (e.g., `mjtbox setting set language en`, `mjtbox setting set account.ftp true`) with instant Hot-Reload |
+| `mjtbox proot status \| check \| update [ver] [--force]` | Inspect PRoot settings, check latest upstream release (GitHub priority), and upgrade binary |
+| `mjtbox proot channel <stable\|beta\|dev\|nightly>` | Switch release channel in `config/proot-config.conf` |
+| `mjtbox proot version <auto\|latest\|5.5.0>` | Track newest release or pin an explicit PRoot version |
+| `mjtbox proot source <github\|auto\|gitlab\|alpine\|custom>` | Choose download source (`github` prioritized by default) |
+| `mjtbox proot backend <auto\|proot\|userns\|rootless\|host>` | Configure execution backend (`PRoot -> UserNS -> LD_PRELOAD -> Host`) |
+| `mjtbox proot custom-url <url\|none>` | Set or clear `custom-download-url` (GitHub URLs recommended when available) |
+
+### 3. Run as a Minecraft Plugin (Minecraft 1.14+ / Java 11+)
+
+1. Copy `target/mjt-box-beta-0.3.0.jar` into your **Minecraft 1.14+** server's `plugins/` folder (running on **Java 11+**, Bukkit / Spigot / Paper / Purpur) and start the server.
+2. Plugin data is stored under `plugins/MJTBox/` (or the configured data folder for your Paper/Spigot server).
+3. **Port-25565 Netty Bridge (`PaperPortBridge`, enabled via `share_paper_port=true`):** PaperMC retains ownership of `server-port` (e.g., `25565`) while MJT Box inspects incoming first packets zero-copy and transparently relays non-Minecraft protocols (`SSH`, `SFTP`, `HTTP`, `TLS`, etc.) over `127.0.0.1` to the internal Smart Multiplexer without needing a second open host port. Loaded at `POSTWORLD` with `softdepend` (`ViaVersion`, `ViaBackwards`, `ViaRewind`, `ProtocolLib`, `Geyser-Spigot`) so cross-version protocol hooks initialize cleanly before MJT Box attaches. *(Note: on Minecraft 26.3+, upgrade ViaVersion to `5.12.0+` / `5.12.3+`, since ViaVersion `5.11.x` throws `Server version has not been loaded yet` and blocks multi-version joins.)* In Plugin mode, `minecraft_pc` and `minecraft_pe` in `config/network.json` default to `enabled=false` unless explicitly enabled with `"enabled": true`.
+4. **Player Access Whitelist (`config/minecraft-player-access.json`):** Only console/RCON callers and explicitly whitelisted players matching player name + optional UUID + optional IP in `config/minecraft-player-access.json` (plus OP / `mjtbox.admin`) may run `/mjtbox` or view `/mjtbox` tab completions; normal players—and even unlisted OPs—are denied.
+5. Administrative commands (permission: `mjtbox.admin`, default `OP` + whitelist entry in `config/minecraft-player-access.json`):
+   - `/mjtbox status` — inspect virtual network, Port-25565 bridge, SmartPlex, PRoot status, and `startup-commands.sh` path
+   - `/mjtbox access <add <player_name|uuid|ip> | remove <player_name|uuid|ip> | show>` — manage authorized in-game players (online players auto-resolve live UUID & IP when added via Paper)
+   - `/mjtbox setup [distro|number] [confirm|cancel]` — check existing rootfs (first run selects & downloads; repeat run confirms wiping PRoot + rootfs only, checks PRoot update, and reinstalls)
+   - `/mjtbox exec <command>` / `/mjtbox log [lines]` — run a shell command or view PRoot output logs
+   - `/mjtbox restart` -> `/mjtbox confirm` or `/mjtbox cancel` — confirm Yes/No before restarting PRoot
+   - `/mjtbox reload` / `/mjtbox lang <en|vi>` / `/mjtbox stop-os` — reload configuration / switch UI language / stop the PRoot container
 
 ---
 
-## Kết nối SSH và SFTP
+## Connecting via SSH and SFTP
 
-Mật khẩu tự sinh lần đầu được lưu trong `config/service.conf` (tài khoản mặc định: `username=mjt`).
+Login credentials (including the auto-generated initial password) and the 3 service switches (`ssh=true`, `sftp=true`, `ftp=false`) are stored in `config/service/account.conf` (default account: `username=mjt`).
 
-### Kết nối Terminal qua SSH
+### SSH Terminal Connection
 
 ```bash
-ssh mjt@<ip-hoac-ten-mien> -p <cong-smartplex>
+ssh mjt@<host-or-ip> -p <smartplex-port>
 ```
 
-- Thư mục mặc định khi đăng nhập SSH là thư mục khởi chạy MJT Box (`/workspace`, gắn làm `HOME` = `~`).
-- Dấu nhắc mặc định có dạng `mjt@mjt-box:~$ ` (có thể đổi tên máy chủ hiển thị qua `hostname=` trong `config/service.conf`).
-- Nhấn `Ctrl+C` để dừng tiến trình đang chạy và gõ `exit` để thoát phiên SSH.
+- The default SSH working directory is the MJT Box workspace root (`/workspace`, mapped as `HOME` = `~`).
+- The default shell prompt looks like `mjt@mjt-box:~$ ` (customize via `Hostname=` in `config/service/sshd.conf`).
+- Press `Ctrl+C` to interrupt the foreground process and type `exit` to close the SSH session.
 
-### Kết nối SFTP (SFTP / FTP)
+### File Transfer (SFTP / FTP)
 
-- **Khuyên dùng SFTP (phù hợp với VPS/Container tự quản phía sau NAT chỉ mở 1 cổng công khai)**:
-  - **Host**: `sftp://<ip-hoac-ten-mien>` *(hoặc chọn **Protocol**: `SFTP - SSH File Transfer Protocol`)*
-  - **Port**: cổng SmartPlex (hoặc `sftp-port` nếu tắt định tuyến SmartPlex)
-  - **Username / Password**: lấy từ `config/service.conf`
-- **FTP truyền thống (`ftp://`)**: cần mở thêm dải cổng Passive (`21200-21250`, chỉnh bằng `ftp-passive-ports`) trên tường lửa/NAT. Trên môi trường chỉ mở **1 cổng duy nhất**, kết nối `PASV`/`MLSD` của FTP sẽ timeout do cổng dữ liệu bị tường lửa chặn — hãy dùng **SFTP** trên cùng cổng đó.
+- **Recommended: SFTP (ideal for VPS/containers behind NAT exposing only 1 public port)**:
+  - **Host**: `sftp://<host-or-ip>` *(or select **Protocol**: `SFTP - SSH File Transfer Protocol`)*
+  - **Port**: the SmartPlex port (or `sftp-port` if SmartPlex routing is disabled)
+  - **Username / Password**: configured in `config/service/account.conf`
+- **Legacy FTP (`ftp://`)**: requires opening the passive port range (`21200-21250`, configurable via `ftp-passive-ports`) through your firewall/NAT. Behind a single-port NAT setup, `PASV`/`MLSD` data connections will time out because passive data ports are blocked — use **SFTP** over the single SmartPlex port instead.
 
 ---
 
-## Cấu hình
+## Configuration
 
-Tất cả tệp cấu hình đều được tự động tạo khi khởi chạy và hỗ trợ Hot-Reload.
+All configuration files are generated automatically at startup and support **Hot-Reload** (changes take effect automatically within ~3 seconds).
 
-### 1. `config/service.conf` — Dịch vụ SSH / SFTP / FTP
+### 1. `config/service/` (`account.conf`, `sshd.conf`, `sftp.conf`, `ftp.conf`) — SSH / SFTP / FTP Services
 
-| Khóa cấu hình | Mặc định | Mô tả |
+> All built-in SSH, SFTP, and FTP configuration lives cleanly inside `config/service/` with automatic Hot-Reload (obsolete `config/service.conf*` and `config/server.conf*` files are migrated automatically and deleted).
+
+- **`config/service/account.conf`** — Service Switches & User Accounts:
+  - Top-level service switches (`ssh=true`, `sftp=true`, `ftp=false`), primary account (`username=mjt`, `password=...`, `allow-ssh`, `allow-sftp`, `allow-ftp`, `read-only`, `root-dir`, `authorized-keys-file`, `shell-mode`), plus multi-user entries via `user.<name>.*` (includes a commented `user.root.*` template ready to uncomment).
+- **`config/service/sshd.conf`** — Network Binding, Routing & Full OpenSSH / Apache MINA SSHD Options:
+  - Network & prompt: `Ip` (`127.0.0.1`), `Port` (`auto` -> 22/2222), `SmartMultiplexerRoute` (`true`), `Hostname` (blank or `auto` = `mjt-box`), `PromptSymbol` (`auto`), `ShellMode` (inherits `account.conf`), `MaxSessions` (`0` = unlimited).
+  - Port forwarding & tunnels: `AllowTcpForwarding` (default `all` — supports `ssh -L`, `ssh -R`, `ssh -D`), `PermitOpen` (`any` or comma-separated `host:port` list), `GatewayPorts`, `AllowAgentForwarding`, `AllowX11Forwarding`.
+  - Authentication & access control: `PasswordAuthentication`, `PubkeyAuthentication`, `AuthorizedKeysFile`, `PreferredAuthentications`, `MaxAuthTries`, `LoginGraceTime`, `PermitTTY`, `PermitExec`.
+  - Connection & transport tuning: `ClientAliveInterval`, `ClientAliveCountMax`, `IdleTimeout`, `ChannelOpenTimeout`, `MaxConcurrentChannels`, `WindowSize`, `MaxPacketSize`, `ForwarderBufferSize`, `HostKeyAlgorithm` (`RSA`/`ECDSA`/`EdDSA`), `HostKeySize`, `ServerIdentification`, `WelcomeBanner`, `ShowShellBanner`.
+- **`config/service/sftp.conf`** — Network Binding & Full SFTP Subsystem Options:
+  - `Ip` (`127.0.0.1`), `Port` (`auto` — shares the SSH port when `Ip` & `SmartMultiplexerRoute` match, requiring only 1 port), `SmartMultiplexerRoute` (`true`), `SftpVersion` (`auto` or `3..6`), `AutoFollowLinks`, `MaxOpenHandlesPerSession`, `MaxReadDataPacketLength`, `MaxWriteDataPacketLength`, `ReadBufferSize`, `WriteBufferSize`, `WriteChunkSize`, `PoolSize`, `NameDecodingCharset`, plus `RootDir` / `ReadOnly` / `MaxSessions` / `AuthorizedKeysFile` overrides (inherit `config/service/account.conf` when blank).
+- **`config/service/ftp.conf`** — Network Binding & Full FTP Daemon Options:
+  - `Ip` (`127.0.0.1`), `Port` (`auto` -> 21/2121), `SmartMultiplexerRoute` (`true`), `MaxSessions` (`0`), `MaxLogins`, `MaxThreads`, `MaxLoginFailures`, `LoginFailureDelayMs`, `MaxAnonymousLogins`, `IdleTimeoutSec`, `DataIdleTimeoutSec`, `ActiveEnabled`, `PassiveIpCheck`, `PassivePorts` (`auto` = `21200-21250`), `PassiveExternalAddress`, `AllowAnonymous` (`false`), plus `RootDir` / `ReadOnly` overrides (inherit `config/service/account.conf` when blank).
+
+### 2. `config/general.conf` — General Settings & Ask-Once Language
+
+| Key | Default | Description |
 |---|---|---|
-| `ssh-enable`, `sftp-enable`, `ftp-enable` | `true` | Bật/tắt từng dịch vụ tương ứng |
-| `username`, `password` | `mjt` / *tự sinh* | Tài khoản thống nhất dùng chung cho cả SSH, SFTP và FTP |
-| `smart-multiplexer-route` | `true` | Điều phối qua cổng chung Smart Multiplexer (`false` = mở trực tiếp theo `ip`/`port`) |
-| `ip` | `127.0.0.1` | Địa chỉ bind nội bộ cho các dịch vụ |
-| `hostname` | *(trống)* | Tên hiển thị sau `@` trên prompt SSH (để trống hoặc `auto` = `mjt-box`) |
-| `max-sessions` | `0` | Giới hạn số phiên đồng thời (`0` = không giới hạn) |
-| `ssh-port`, `sftp-port`, `ftp-port` | `auto` | `auto` (ưu tiên cổng chuẩn `22`/`21`, tự fallback `2222`/`2121`) hoặc số cổng cụ thể |
-| `ssh-shell-mode` | `auto` | `auto` (PRoot nếu sẵn sàng), `proot`, hoặc `host` |
-| `sftp-root-dir`, `ftp-root-dir` | `auto` | `auto` (thư mục khởi chạy), `rootfs`, hoặc đường dẫn tùy chỉnh |
-| `ftp-passive-ports` | `auto` | Dải cổng dữ liệu Passive FTP (mặc định `21200-21250`) |
+| `language` | *(chosen once on startup)* | Prompted once on first launch (`en` or `vi`) and saved here; change anytime to `en`, `vi`, or `ask` |
+| `force-architecture` | `auto` | Override detected CPU architecture (`auto`, `x86_64`, `aarch64`, `armv7`, `armhf`, `x86`) |
+| `cli-prefix` | `mjtbox` | CLI command subject name used during startup prompts and PRoot/SSH helper scripts |
+| `restart-confirmation` | `true` | Require Yes/No confirmation before restarting PRoot (`true` / `false`) |
+| `ansi-colors` | `true` | Toggle ANSI colors in console output |
+| `hot-reload-interval-sec` | `3` | Polling interval (seconds) for configuration Hot-Reload |
 
-> Hỗ trợ tự động di chuyển cấu hình cũ từ `config/server.conf` hoặc thư mục `config/service/` sang `config/service.conf`.
+> Existing `mjt.conf` files from earlier releases are automatically migrated into `config/general.conf` and `config/proot-config.conf`.
 
-### 2. `mjt.conf` — Hệ thống và PRoot
+### 3. `config/proot-config.conf` — PRoot Version Check, Channels & Download Sources
 
-| Khóa cấu hình | Mặc định | Mô tả |
+| Key | Default | Description |
 |---|---|---|
-| `language` | `ask` | Ngôn ngữ giao diện (`ask` = hỏi `1. English` / `2. Tiếng Việt` khi khởi động, `en`, `vi`) |
-| `auto-boot-os` | *(trống)* | ID distro tự khởi chạy không qua menu (`alpine-3.24`, `ubuntu-22.04`, `debian-bullseye`) |
-| `debian-frontend-noninteractive` | `true` | Chạy `apt` ở chế độ không tương tác cho Ubuntu/Debian |
-| `force-architecture` | `auto` | Ghi đè kiến trúc CPU (`auto`, `x86_64`, `aarch64`, `armv7`, `armhf`, `x86`) |
-| `proot-seccomp` | `auto` | Bật/tắt PRoot seccomp (`auto`, `true`, `false`) |
+| `proot-version` | `auto` | `auto` / `latest` to track newest release, or pin a specific version (e.g., `5.5.0`, `5.4.1`, `5.3.0`) |
+| `proot-channel` | `stable` | Release channel: `stable`, `beta` (pre-releases/RC), `dev`, or `nightly` |
+| `proot-source` | `github` | Preferred source: `github` (default priority via `proot-me/proot`), `auto`, `alpine`, `gitlab`, or `custom` |
+| `custom-download-url` | *(empty)* | Custom download URL supporting `{version}`, `{tag}`, `{arch}`, `{channel}`. **Note:** prefer GitHub URLs when available for reliability & SHA-256 verification |
+| `check-latest-on-startup` | `true` | Check upstream for newer PRoot releases on startup (`true` / `false`) |
+| `auto-update` | `false` | Automatically download and upgrade `.mjt-box/proot/bin/proot` when a newer version is available |
+| `auto-boot-os` | *(empty)* | Distro ID to auto-boot without the console menu (`alpine-3.24`, `ubuntu-22.04`, `debian-bullseye`) |
+| `debian-frontend-noninteractive` | `true` | Run `apt` non-interactively on Ubuntu/Debian |
+| `proot-seccomp` | `auto` | Toggle PRoot seccomp (`auto`, `true`, `false`) |
+| `execution-backend` | `auto` | Multi-tier execution backend: `auto` (`PRoot` -> `UserNS` -> `LD_PRELOAD` `fakechroot+fakeroot-tcp` -> `Host`), `proot`, `userns`, `rootless`, or `host` |
 
-### 3. `config/network.json` — Mạng ảo và Smart Multiplexer
+### 4. `config/minecraft-player-access.json` — In-Game `/mjtbox` Player Access Whitelist
 
-Điều khiển `smart_multiplexer` (`enabled`, `listen_port`, `public_host`, `public_port`, `ssh_check_timeout_ms`, `web_check_timeout_ms`), `ai_assistant`, nhóm định tuyến `tcp` (`web_port`, `minecraft_pc`, ...) và `udp` (`minecraft_pe`, ...), cùng chuyển tiếp cổng `port_mappings`. *(Các tệp cũ như `network-config.json` hoặc mục `service` trong JSON được tự động chuẩn hóa và tách sang `config/service.conf`.)*
+Controls which Minecraft players are allowed to invoke `/mjtbox` or receive `/mjtbox` tab completions (Console and RCON always remain permitted; empty `{}` blocks all in-game players):
 
-#### Định tuyến Website trong `tcp` (Nhóm dịch vụ web, `web_main` & `404`)
+```json
+{
+    "PlayerOne": {
+        "uuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5",
+        "ip": "203.0.113.10"
+    }
+}
+```
 
-Smart Multiplexer hỗ trợ khai báo dịch vụ web trực tiếp trong khối `"tcp"` (lồng nhóm như `"web_a"` → `"sub_weba"`, `"about"`, hoặc khai báo phẳng như `"vscode"` — đồng thời vẫn tương thích khối `"web_port"` cũ) và cho phép đặt trùng tên `sub_web` để gom các đường dẫn/cổng dùng chung một tên URL:
+- Manage via CLI or Paper console: `mjtbox access add <player_name|uuid|ip>`, `mjtbox access remove <player_name|uuid|ip>`, and `mjtbox access show`.
+- When running `/mjtbox access add <player_name>` on Paper while that player is online, MJT Box automatically populates their live UUID and IP address. Leave `uuid` or `ip` empty (`""` or `"*"`) to skip pinning that attribute.
+
+### 5. `config/network.json` — Virtual Network and Smart Multiplexer
+
+Configures `smart_multiplexer` (`enabled`, `share_paper_port`, `listen_port`, `public_host`, `public_port`, `ssh_check_timeout_ms`, `web_check_timeout_ms`), `ai_assistant`, `tcp` routing (`web_port`, `minecraft_pc`, ...), `udp` routing (`minecraft_pe`, ...), and `port_mappings`. When running as a Paper/Spigot plugin, `minecraft_pc` and `minecraft_pe` default to `enabled=false` (set `"enabled": true` explicitly to enable them). *(Legacy `network-config.json` files or an embedded `service` JSON object are migrated automatically to `config/service/`.)*
+
+#### Website Routing in `tcp` (Web Service Groups, `web_main` & `404`)
+
+Smart Multiplexer supports declaring web services directly inside `"tcp"` — either grouped (such as `"web_a"` -> `"sub_weba"`, `"about"`) or flat (such as `"vscode"`), while keeping backward compatibility with `"web_port"` — and allows repeated `sub_web` keys to share a single URL path segment across multiple backends/paths:
 
 ```text
-http://<host>:<port>/<tên_dịch_vụ>/<tên_sub_web>[/<path_cấu_hình>]
-http://<host>:<port>/<tên_dịch_vụ_phẳng>[/<path_cấu_hình>]
+http://<host>:<port>/<service_name>/<sub_web_name>[/<configured_path>]
+http://<host>:<port>/<flat_service_name>[/<configured_path>]
 ```
 
-| Trường | Mô tả |
+| Field | Description |
 |---|---|
-| `enabled` | `true` / `false` — bật hoặc tắt dịch vụ cha / `sub_web` (nếu tắt sẽ trả về `404`) |
-| `web_main` | `true` — trang chính của nhóm dịch vụ web (duy nhất trong nhóm; truy cập `/web_a/` sẽ chuyển hướng `302` sang `/web_a/<tên_web_main>`) |
-| `type`, `ip`, `listen_port` | Giao thức `"tcp"`, IP nội bộ (mặc định `127.0.0.1`), cổng backend hoặc `"auto"` (tự lấy theo cổng của `web_main=true`) |
-| `path` | Đường dẫn con của `sub_web` trên backend (vd: `"/"`, `"/about"`, hoặc `"/404"`) |
+| `enabled` | `true` / `false` — enable or disable a parent service or `sub_web` (disabled targets immediately return `404`) |
+| `web_main` | `true` — marks the primary entry inside a web group (visiting `/web_a/` redirects `302` to `/web_a/<web_main_name>`) |
+| `type`, `ip`, `listen_port` | Protocol `"tcp"`, backend IP (default `127.0.0.1`), target port or `"auto"` (inherits the port from `web_main=true`) |
+| `path` | Subpath matched by `sub_web` on the backend (e.g., `"/"`, `"/about"`, or `"/404"`) |
 
-**Ví dụ cấu hình `tcp`:**
+**Example `tcp` configuration:**
 
 ```json
 "tcp": {
@@ -229,90 +294,99 @@ http://<host>:<port>/<tên_dịch_vụ_phẳng>[/<path_cấu_hình>]
 }
 ```
 
-**Quy tắc ánh xạ URL & Xử lý `404`:**
-- `http://<host>:<port>/web_a/` → chuyển hướng `302 Found` về `/web_a/sub_weba` (mục đang đặt `web_main=true`).
-- `http://<host>:<port>/web_a/sub_weba` → định tuyến tới `sub_weba` (`127.0.0.1:8081`, path `/`).
-- `http://<host>:<port>/web_a/sub_weba/about` → định tuyến tới mục `sub_weba` khớp `path="/about"` (thử `8081` hoặc `8083` theo trạng thái `enabled`).
-- `http://<host>:<port>/web_a/about` → định tuyến tới `"about"` (`listen_port: "auto"` kế thừa cổng `8081` của `web_main`).
-- `http://<host>:<port>/vscode/` → định tuyến trực tiếp tới `"vscode"` (`127.0.0.1:3000`, hỗ trợ WebSocket).
-- **Trả về `HTTP 404 Not Found`** ngay lập tức khi: truy cập gốc `/`, truy cập đường dẫn `/404` (hoặc cấu hình `"path": "/404"`), hoặc dịch vụ cha / `sub_web` tương ứng đang đặt `"enabled": false`. Nếu dịch vụ đang `enabled=true` nhưng backend chưa chạy sẽ trả về `502 Bad Gateway`.
+**URL Mapping Rules & `404` Handling:**
+- `http://<host>:<port>/web_a/` -> returns `302 Found` redirecting to `/web_a/sub_weba` (the entry with `web_main=true`).
+- `http://<host>:<port>/web_a/sub_weba` -> routes to `sub_weba` (`127.0.0.1:8081`, path `/`).
+- `http://<host>:<port>/web_a/sub_weba/about` -> routes to matching `sub_weba` with `path="/about"` (selecting an `enabled` backend such as `8081` or `8083`).
+- `http://<host>:<port>/web_a/about` -> routes to `"about"` (`listen_port: "auto"` resolves to `8081` from `web_main`).
+- `http://<host>:<port>/vscode/` -> routes directly to `"vscode"` (`127.0.0.1:3000`, WebSocket supported).
+- **Returns `HTTP 404 Not Found`** immediately when: requesting root `/`, requesting `/404` (or `"path": "/404"`), or when the matching parent group / `sub_web` has `"enabled": false`. Returns `502 Bad Gateway` when `enabled=true` but the backend is unreachable.
 
 ---
 
-## Cấu trúc thư mục vận hành
+## Runtime Directory Layout
 
-Khi chạy MJT Box, các tệp hệ thống và runtime được tổ chức gọn gàng tại thư mục làm việc:
+At runtime, MJT Box organizes configuration and sandbox state cleanly under your workspace:
 
 ```text
 <workspace>/
-├── mjt.conf                      # Cấu hình hệ thống PRoot
-├── startup-commands.sh           # Kịch bản chạy tự động trong PRoot khi khởi động
+├── startup-commands.sh           # Commands executed inside PRoot upon boot
 ├── config/
-│   ├── service.conf              # Cấu hình SSH / SFTP / FTP thống nhất
-│   ├── network.json              # Cấu hình Smart Multiplexer & TCP/UDP mapping
-│   ├── lang/                     # Thư mục bản dịch (có thể tùy chỉnh trực tiếp)
-│   │   ├── en.properties         # Gói ngôn ngữ Tiếng Anh (UTF-8)
-│   │   └── vi.properties         # Gói ngôn ngữ Tiếng Việt (UTF-8)
-│   └── .keys/ssh_host_key.ser    # Khóa SSH Host Key được lưu cố định
-└── .mjt-box/                     # Toàn bộ runtime & trạng thái MJT Box
-    ├── profile                   # Ghi nhận distro & shell đang kích hoạt
-    ├── proot-version             # Phiên bản/kiến trúc PRoot hiện tại
-    ├── proot-tmp/                # Thư mục tạm PROOT_TMP_DIR
-    ├── restart-request           # Cờ yêu cầu khởi động lại từ lệnh mjt-restart
-    ├── jre/                      # Portable JRE (khi cài qua start.sh)
-    ├── proot/bin/proot           # Nhị phân PRoot
-    └── roots/<distro>-fs/        # Hệ thống tệp gốc Linux (vd: ubuntu-22.04-fs, alpine-3.24-fs)
+│   ├── general.conf              # Language (ask-once persisted), CPU arch, CLI prefix, UI & Hot-Reload settings
+│   ├── proot-config.conf         # PRoot version check, channel (stable/beta/dev/nightly), GitHub source & custom URL
+│   ├── service/                  # All SSH / SFTP / FTP accounts, network & daemon configs (Hot-Reload)
+│   │   ├── account.conf          # Service toggles (ssh/sftp/ftp), credentials & base account defaults
+│   │   ├── sshd.conf             # SSH network (Ip, Port, SmartMultiplexerRoute) & full SSHD settings
+│   │   ├── sftp.conf             # SFTP network & subsystem settings (SftpVersion, handles, buffers...)
+│   │   └── ftp.conf              # FTP network & daemon settings (MaxLogins, timeouts, PassivePorts...)
+│   ├── network.json              # Smart Multiplexer & TCP/UDP mapping configuration
+│   ├── minecraft-player-access.json # Strict player whitelist (name, uuid, ip) for /mjtbox in-game commands
+│   ├── lang/                     # Extracted translation bundles (directly editable)
+│   │   ├── en.properties         # English language bundle (UTF-8)
+│   │   └── vi.properties         # Vietnamese language bundle (UTF-8)
+│   └── .keys/ssh_host_key.ser    # Persistent SSH host key pair
+└── .mjt-box/                     # Internal runtime state & sandbox files
+    ├── bin/                      # Host-mode mjtbox CLI wrapper scripts
+    ├── cli/                      # Host <-> PRoot IPC request/response queue
+    ├── profile                   # Active Linux distro & shell record
+    ├── proot-version             # Installed PRoot version & CPU architecture
+    ├── proot-tmp/                # Temporary directory (PROOT_TMP_DIR)
+    ├── restart-request           # Restart flag triggered by mjtbox restart
+    ├── jre/                      # Portable JRE (installed automatically by start.sh)
+    ├── proot/bin/proot           # PRoot binary
+    └── roots/<distro>-fs/        # Linux rootfs directories (e.g., ubuntu-22.04-fs, alpine-3.24-fs)
 ```
 
 ---
 
-## Lệnh quản trị Plugin
+## Plugin Admin Commands
 
-Quyền yêu cầu: `mjt.admin` (mặc định `OP`).
+Required permission: `mjtbox.admin` (default `OP`).
 
-| Lệnh | Mô tả |
+| Command | Description |
 |---|---|
-| `/mjt status` | Xem trạng thái mạng ảo, cổng SmartPlex, dịch vụ SSH/SFTP/FTP và PRoot |
-| `/mjt setup [distro]` | Tải và thiết lập PRoot Linux (`ubuntu-22.04`, `alpine-3.24`, `debian-bullseye`) |
-| `/mjt boot [distro]` | Khởi chạy PRoot Linux nền |
-| `/mjt exec <lệnh>` | Gửi lệnh vào shell PRoot đang chạy |
-| `/mjt log [số_dòng]` | Xem các dòng log gần nhất từ PRoot |
-| `/mjt restart` | Yêu cầu khởi động lại PRoot (xác nhận bằng `/mjt confirm` hoặc `/mjt cancel`) |
-| `/mjt reload` | Nạp lại cấu hình `mjt.conf`, `startup-commands.sh`, `config/service.conf`, `config/network.json` |
-| `/mjt lang <en\|vi>` | Chuyển đổi ngôn ngữ hiển thị giữa Tiếng Anh (`en`) và Tiếng Việt (`vi`) |
-| `/mjt stop-os` | Dừng tiến trình PRoot Linux đang chạy |
+| `/mjtbox status` | View virtual network, Port-25565 bridge, SmartPlex port, SSH/SFTP/FTP, and PRoot status |
+| `/mjtbox setup [distro\|number] [confirm\|cancel]` | Check rootfs, download on first run or confirm clean reinstall of PRoot + rootfs (checks PRoot update) |
+| `/mjtbox boot [distro]` | Start PRoot Linux in the background |
+| `/mjtbox exec <command>` | Send a shell command to the running PRoot session |
+| `/mjtbox log [line_count]` | Display recent PRoot output lines |
+| `/mjtbox restart` | Request a PRoot restart (confirm with `/mjtbox confirm` or `/mjtbox cancel`) |
+| `/mjtbox reload` | Reload `config/general.conf`, `config/proot-config.conf`, `startup-commands.sh`, `config/service/`, and `config/network.json` |
+| `/mjtbox setting ...` / `/mjtbox proot ...` | Run `mjtbox setting` or `mjtbox proot` configuration & updater actions directly in Paper |
+| `/mjtbox lang <en\|vi>` | Switch active display language between `en` and `vi` |
+| `/mjtbox stop-os` | Stop the running PRoot Linux process |
 
 ---
 
-## Báo lỗi & Đóng góp
+## Reporting Issues & Contributing
 
-Nếu gặp lỗi trong quá trình cài đặt, vận hành hoặc muốn đóng góp ý tưởng cải thiện dự án, vui lòng mở một báo cáo tại **[GitHub Issues](https://github.com/mjt-project/mjt-box/issues)** và cung cấp đầy đủ thông tin sau để được hỗ trợ nhanh nhất:
+If you encounter bugs during setup or operation, or would like to propose improvements, please open an issue on **[GitHub Issues](https://github.com/mjt-project/mjt-box/issues)** and include the following details:
 
-1. **Phiên bản & Chế độ chạy**: Phiên bản MJT Box đang dùng (vd: `release v0.2.2`) và chế độ `Standalone` hay `Paper/Spigot Plugin`.
-2. **Thông tin môi trường**: Hệ điều hành máy chủ (Linux, Docker/Panel, Termux, WSL, Windows), kiến trúc CPU (`x86_64`, `aarch64`...), distro PRoot đang chạy và phiên bản Java (`java -version`).
-3. **Các bước tái hiện lỗi**: Câu lệnh đã nhập, đường dẫn URL đã truy cập hoặc thao tác cụ thể gây ra lỗi.
-4. **Nhật ký lỗi (Logs)**: Toàn bộ thông báo lỗi / stack trace trên console, kết quả `/mjt status` hoặc `/mjt log` (nếu có).
-5. **Tệp cấu hình liên quan**: Nội dung `mjt.conf`, `config/service.conf`, `config/network.json`.
+1. **Version & Mode:** Exact MJT Box release (e.g., `beta v0.3.0`) and whether running in `Standalone` or `Paper/Spigot Plugin` mode.
+2. **Environment:** Host OS (Linux, Docker/Panel, Termux, WSL), CPU architecture (`x86_64`, `aarch64`, etc.), active PRoot distro, and Java version (`java -version`).
+3. **Steps to Reproduce:** Commands executed, URLs accessed, or specific actions leading to the issue.
+4. **Logs:** Full console error output / stack trace, plus `/mjtbox status` or `/mjtbox log` output if applicable.
+5. **Relevant Configs:** Contents of `config/general.conf`, `config/proot-config.conf`, `config/service/`, and `config/network.json`.
 
 > [!CAUTION]
-> **Bảo mật thông tin trước khi báo lỗi:** Tuyệt đối **che hoặc xóa `password`**, khóa SSH (`.keys/`), địa chỉ/token API nhạy cảm trong tệp cấu hình và log trước khi đăng tải công khai lên GitHub Issues.
+> **Sanitize Sensitive Data Before Posting:** Always **mask or remove passwords**, SSH keys (`.keys/`), private IPs, and sensitive tokens from configuration files and logs before posting publicly on GitHub Issues.
 
-Mọi phản hồi, báo lỗi và Pull Request đóng góp mã nguồn đều rất đáng trân trọng để giúp **MJT Box** ổn định và hoàn thiện hơn.
-
----
-
-## Tài liệu liên quan
-
-- [STRUCTER.md](STRUCTER.md) — Sơ đồ kiến trúc mã nguồn Java và các module trong dự án.
-- [CHANGELOG.md](CHANGELOG.md) — Nhật ký thay đổi theo từng phiên bản.
+Bug reports, feedback, and Pull Requests are welcome to help make **MJT Box** more stable and reliable.
 
 ---
 
-## Ghi nhận và Giấy phép
+## Related Documentation
 
-MJT Box là công cụ điều phối độc lập. Ở chế độ runtime, phần mềm có thể tải động các thành phần mã nguồn mở từ nguồn phát hành chính thức của tác giả tương ứng và không phân phối lại các nhị phân đó trong mã nguồn:
+- [STRUCTER.md](STRUCTER.md) — Java source architecture and module overview.
+- [CHANGELOG.md](CHANGELOG.md) — Version-by-version release history.
 
-| Thành phần | Giấy phép | Nguồn chính thức |
+---
+
+## Attributions and License
+
+MJT Box is a standalone orchestrator. At runtime, it may dynamically fetch open-source components directly from their official upstream releases without bundling those binaries in the repository:
+
+| Component | License | Official Source |
 |---|---|---|
 | PRoot | GPL-2.0 | https://github.com/proot-me/proot |
 | BusyBox | GPL-2.0 | https://busybox.net/ |
@@ -323,4 +397,4 @@ MJT Box là công cụ điều phối độc lập. Ở chế độ runtime, ph�
 | Apache MINA SSHD & FtpServer | Apache-2.0 | https://mina.apache.org/ |
 | SLF4J | MIT | https://www.slf4j.org/ |
 
-Mã nguồn của **MJT Box** được phát hành theo giấy phép **GNU General Public License v3.0 (GPLv3)** — xem toàn văn tại [LICENSE](LICENSE) và ghi nhận thư viện bên thứ ba tại [NOTICE](NOTICE). Việc phân phối các thư viện `Apache-2.0` và `MIT` bên trong dự án GPLv3 tuân thủ quy định tương thích giấy phép của FSF và kèm đầy đủ thông báo bản quyền gốc.
+The **MJT Box** source code is licensed under the **GNU General Public License v3.0 (GPLv3)** — see [LICENSE](LICENSE) for full terms and [NOTICE](NOTICE) for third-party attributions. Distributing `Apache-2.0` and `MIT` dependencies within a GPLv3 package follows FSF license-compatibility guidelines and preserves all upstream copyright notices.
