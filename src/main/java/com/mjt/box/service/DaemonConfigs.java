@@ -10,9 +10,10 @@ import java.util.Objects;
 /**
  * Detailed daemon configuration holders backed by {@code config/service/}:
  * <ul>
- *     <li>{@link SshdDaemonConfig} -&gt; {@code config/service/sshd.conf}</li>
- *     <li>{@link SftpDaemonConfig} -&gt; {@code config/service/sftp.conf}</li>
- *     <li>{@link FtpDaemonConfig}  -&gt; {@code config/service/ftp.conf}</li>
+ *     <li>{@link AccountDirectoryConfig} -&gt; {@code config/service/account.conf}</li>
+ *     <li>{@link SshdDaemonConfig}       -&gt; {@code config/service/sshd.conf}</li>
+ *     <li>{@link SftpDaemonConfig}       -&gt; {@code config/service/sftp.conf}</li>
+ *     <li>{@link FtpDaemonConfig}        -&gt; {@code config/service/ftp.conf}</li>
  * </ul>
  */
 public final class DaemonConfigs {
@@ -21,6 +22,10 @@ public final class DaemonConfigs {
     }
 
     public static final class SshdDaemonConfig {
+        private final String ip;
+        private final String portRaw;
+        private final boolean smartMultiplexerRoute;
+
         private final String allowTcpForwarding;
         private final String permitOpen;
         private final String gatewayPorts;
@@ -66,6 +71,7 @@ public final class DaemonConfigs {
         private final boolean showShellBanner;
 
         public SshdDaemonConfig(
+                String ip, String portRaw, boolean smartMultiplexerRoute,
                 String allowTcpForwarding, String permitOpen, String gatewayPorts,
                 boolean allowAgentForwarding, boolean allowX11Forwarding,
                 String x11BindHost, int x11DisplayOffset, int x11MaxDisplays,
@@ -81,6 +87,9 @@ public final class DaemonConfigs {
                 long windowSize, long maxPacketSize, int forwarderBufferSize,
                 String hostKeyAlgorithm, int hostKeySize, String hostKeyFile,
                 String serverIdentification, String welcomeBanner, boolean showShellBanner) {
+            this.ip = normalizeBindIp(ip);
+            this.portRaw = normalizePortRaw(portRaw);
+            this.smartMultiplexerRoute = smartMultiplexerRoute;
             this.allowTcpForwarding = normalizeTcpForwardingMode(allowTcpForwarding);
             this.permitOpen = (permitOpen == null || permitOpen.trim().isEmpty()) ? "any" : permitOpen.trim();
             this.gatewayPorts = normalizeGatewayPorts(gatewayPorts);
@@ -125,6 +134,7 @@ public final class DaemonConfigs {
 
         public static SshdDaemonConfig defaults() {
             return new SshdDaemonConfig(
+                    "127.0.0.1", "auto", true,
                     "all", "any", "no",
                     true, true,
                     "127.0.0.1", 10, 100,
@@ -193,6 +203,10 @@ public final class DaemonConfigs {
             }
             return "RSA";
         }
+
+        public String getIp() { return ip; }
+        public String getPortRaw() { return portRaw; }
+        public boolean isSmartMultiplexerRoute() { return smartMultiplexerRoute; }
 
         public String getAllowTcpForwarding() { return allowTcpForwarding; }
         public String getPermitOpen() { return permitOpen; }
@@ -334,7 +348,8 @@ public final class DaemonConfigs {
             if (this == o) return true;
             if (!(o instanceof SshdDaemonConfig)) return false;
             SshdDaemonConfig that = (SshdDaemonConfig) o;
-            return allowAgentForwarding == that.allowAgentForwarding
+            return smartMultiplexerRoute == that.smartMultiplexerRoute
+                    && allowAgentForwarding == that.allowAgentForwarding
                     && allowX11Forwarding == that.allowX11Forwarding
                     && x11DisplayOffset == that.x11DisplayOffset
                     && x11MaxDisplays == that.x11MaxDisplays
@@ -359,6 +374,8 @@ public final class DaemonConfigs {
                     && forwarderBufferSize == that.forwarderBufferSize
                     && hostKeySize == that.hostKeySize
                     && showShellBanner == that.showShellBanner
+                    && Objects.equals(ip, that.ip)
+                    && Objects.equals(portRaw, that.portRaw)
                     && Objects.equals(allowTcpForwarding, that.allowTcpForwarding)
                     && Objects.equals(permitOpen, that.permitOpen)
                     && Objects.equals(gatewayPorts, that.gatewayPorts)
@@ -376,7 +393,8 @@ public final class DaemonConfigs {
 
         @Override
         public int hashCode() {
-            return Objects.hash(allowTcpForwarding, permitOpen, gatewayPorts, allowAgentForwarding,
+            return Objects.hash(ip, portRaw, smartMultiplexerRoute,
+                    allowTcpForwarding, permitOpen, gatewayPorts, allowAgentForwarding,
                     allowX11Forwarding, x11BindHost, x11DisplayOffset, x11MaxDisplays,
                     passwordAuthentication, pubkeyAuthentication, authorizedKeysFile, preferredAuthentications,
                     maxAuthTries, loginGraceTimeSec, permitTty, permitExec,
@@ -390,6 +408,10 @@ public final class DaemonConfigs {
     }
 
     public static final class SftpDaemonConfig {
+        private final String ip;
+        private final String portRaw;
+        private final boolean smartMultiplexerRoute;
+
         private final int sftpVersion;
         private final boolean autoFollowLinks;
         private final int maxOpenHandlesPerSession;
@@ -408,12 +430,16 @@ public final class DaemonConfigs {
         private final String authorizedKeysFileOverride;
 
         public SftpDaemonConfig(
+                String ip, String portRaw, boolean smartMultiplexerRoute,
                 int sftpVersion, boolean autoFollowLinks, int maxOpenHandlesPerSession,
                 int maxReadDataPacketLength, int maxWriteDataPacketLength,
                 int readBufferSize, int writeBufferSize, int writeChunkSize,
                 int copyBufSize, int maxReaddirDataSize, int poolSize,
                 String nameDecodingCharset, String rootDirOverride, Boolean readOnlyOverride,
                 int maxSessionsOverride, String authorizedKeysFileOverride) {
+            this.ip = normalizeBindIp(ip);
+            this.portRaw = normalizePortRaw(portRaw);
+            this.smartMultiplexerRoute = smartMultiplexerRoute;
             this.sftpVersion = (sftpVersion >= 3 && sftpVersion <= 6) ? sftpVersion : 0;
             this.autoFollowLinks = autoFollowLinks;
             this.maxOpenHandlesPerSession = Math.max(1, maxOpenHandlesPerSession);
@@ -435,6 +461,7 @@ public final class DaemonConfigs {
 
         public static SftpDaemonConfig defaults() {
             return new SftpDaemonConfig(
+                    "127.0.0.1", "auto", true,
                     0, true, 64,
                     65536, 65536,
                     32768, 32768, 32768,
@@ -443,6 +470,10 @@ public final class DaemonConfigs {
                     0, ""
             );
         }
+
+        public String getIp() { return ip; }
+        public String getPortRaw() { return portRaw; }
+        public boolean isSmartMultiplexerRoute() { return smartMultiplexerRoute; }
 
         public int getSftpVersion() { return sftpVersion; }
         public boolean isAutoFollowLinks() { return autoFollowLinks; }
@@ -466,7 +497,8 @@ public final class DaemonConfigs {
             if (this == o) return true;
             if (!(o instanceof SftpDaemonConfig)) return false;
             SftpDaemonConfig that = (SftpDaemonConfig) o;
-            return sftpVersion == that.sftpVersion
+            return smartMultiplexerRoute == that.smartMultiplexerRoute
+                    && sftpVersion == that.sftpVersion
                     && autoFollowLinks == that.autoFollowLinks
                     && maxOpenHandlesPerSession == that.maxOpenHandlesPerSession
                     && maxReadDataPacketLength == that.maxReadDataPacketLength
@@ -478,6 +510,8 @@ public final class DaemonConfigs {
                     && maxReaddirDataSize == that.maxReaddirDataSize
                     && poolSize == that.poolSize
                     && maxSessionsOverride == that.maxSessionsOverride
+                    && Objects.equals(ip, that.ip)
+                    && Objects.equals(portRaw, that.portRaw)
                     && Objects.equals(nameDecodingCharset, that.nameDecodingCharset)
                     && Objects.equals(rootDirOverride, that.rootDirOverride)
                     && Objects.equals(readOnlyOverride, that.readOnlyOverride)
@@ -486,7 +520,8 @@ public final class DaemonConfigs {
 
         @Override
         public int hashCode() {
-            return Objects.hash(sftpVersion, autoFollowLinks, maxOpenHandlesPerSession,
+            return Objects.hash(ip, portRaw, smartMultiplexerRoute,
+                    sftpVersion, autoFollowLinks, maxOpenHandlesPerSession,
                     maxReadDataPacketLength, maxWriteDataPacketLength,
                     readBufferSize, writeBufferSize, writeChunkSize, copyBufSize,
                     maxReaddirDataSize, poolSize, nameDecodingCharset,
@@ -495,6 +530,11 @@ public final class DaemonConfigs {
     }
 
     public static final class FtpDaemonConfig {
+        private final String ip;
+        private final String portRaw;
+        private final boolean smartMultiplexerRoute;
+        private final int maxSessions;
+
         private final int maxLogins;
         private final int maxThreads;
         private final int maxLoginFailures;
@@ -511,11 +551,16 @@ public final class DaemonConfigs {
         private final Boolean readOnlyOverride;
 
         public FtpDaemonConfig(
+                String ip, String portRaw, boolean smartMultiplexerRoute, int maxSessions,
                 int maxLogins, int maxThreads, int maxLoginFailures, int loginFailureDelayMs,
                 int maxAnonymousLogins, int idleTimeoutSec, int dataIdleTimeoutSec,
                 boolean activeEnabled, boolean passiveIpCheck,
                 String passivePortsOverride, String passiveExternalAddressOverride,
                 Boolean allowAnonymousOverride, String rootDirOverride, Boolean readOnlyOverride) {
+            this.ip = normalizeBindIp(ip);
+            this.portRaw = normalizePortRaw(portRaw);
+            this.smartMultiplexerRoute = smartMultiplexerRoute;
+            this.maxSessions = Math.max(0, maxSessions);
             this.maxLogins = Math.max(0, maxLogins);
             this.maxThreads = Math.max(1, maxThreads);
             this.maxLoginFailures = Math.max(1, maxLoginFailures);
@@ -535,12 +580,18 @@ public final class DaemonConfigs {
 
         public static FtpDaemonConfig defaults() {
             return new FtpDaemonConfig(
+                    "127.0.0.1", "auto", true, 0,
                     100, 64, 10, 200,
                     20, 300, 300,
                     true, false,
-                    "", "", null, "", null
+                    "auto", "", Boolean.FALSE, "", null
             );
         }
+
+        public String getIp() { return ip; }
+        public String getPortRaw() { return portRaw; }
+        public boolean isSmartMultiplexerRoute() { return smartMultiplexerRoute; }
+        public int getMaxSessions() { return maxSessions; }
 
         public int getMaxLogins() { return maxLogins; }
         public int getMaxThreads() { return maxThreads; }
@@ -562,7 +613,9 @@ public final class DaemonConfigs {
             if (this == o) return true;
             if (!(o instanceof FtpDaemonConfig)) return false;
             FtpDaemonConfig that = (FtpDaemonConfig) o;
-            return maxLogins == that.maxLogins
+            return smartMultiplexerRoute == that.smartMultiplexerRoute
+                    && maxSessions == that.maxSessions
+                    && maxLogins == that.maxLogins
                     && maxThreads == that.maxThreads
                     && maxLoginFailures == that.maxLoginFailures
                     && loginFailureDelayMs == that.loginFailureDelayMs
@@ -571,6 +624,8 @@ public final class DaemonConfigs {
                     && dataIdleTimeoutSec == that.dataIdleTimeoutSec
                     && activeEnabled == that.activeEnabled
                     && passiveIpCheck == that.passiveIpCheck
+                    && Objects.equals(ip, that.ip)
+                    && Objects.equals(portRaw, that.portRaw)
                     && Objects.equals(passivePortsOverride, that.passivePortsOverride)
                     && Objects.equals(passiveExternalAddressOverride, that.passiveExternalAddressOverride)
                     && Objects.equals(allowAnonymousOverride, that.allowAnonymousOverride)
@@ -580,7 +635,8 @@ public final class DaemonConfigs {
 
         @Override
         public int hashCode() {
-            return Objects.hash(maxLogins, maxThreads, maxLoginFailures, loginFailureDelayMs,
+            return Objects.hash(ip, portRaw, smartMultiplexerRoute, maxSessions,
+                    maxLogins, maxThreads, maxLoginFailures, loginFailureDelayMs,
                     maxAnonymousLogins, idleTimeoutSec, dataIdleTimeoutSec,
                     activeEnabled, passiveIpCheck, passivePortsOverride,
                     passiveExternalAddressOverride, allowAnonymousOverride,
@@ -713,5 +769,19 @@ public final class DaemonConfigs {
         public int hashCode() {
             return Objects.hash(sshEnabled, sftpEnabled, ftpEnabled, accounts);
         }
+    }
+
+    private static String normalizeBindIp(String raw) {
+        if (raw == null || raw.trim().isEmpty() || "auto".equalsIgnoreCase(raw.trim())) {
+            return "127.0.0.1";
+        }
+        return raw.trim();
+    }
+
+    private static String normalizePortRaw(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return "auto";
+        }
+        return raw.trim();
     }
 }

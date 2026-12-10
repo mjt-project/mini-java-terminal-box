@@ -244,7 +244,7 @@ public class EmbeddedFtpServer {
     }
 
     /**
-     * Trình quản lý người dùng FTP trong bộ nhớ, đọc trực tiếp từ config/service.conf.
+     * Trình quản lý người dùng FTP trong bộ nhớ, đọc từ config/service/ (account.conf & ftp.conf).
      */
     private static class MjtFtpUserManager implements UserManager {
 

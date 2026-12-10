@@ -1,7 +1,12 @@
 package com.mjt.box.service;
 
+import com.mjt.box.cli.MjtCliEngine;
+import com.mjt.box.cli.MjtCliEngine.CliResult;
 import com.mjt.box.config.ConfigManager;
+import com.mjt.box.config.MinecraftPlayerAccessManager;
 import com.mjt.box.config.MjtPaths;
+import com.mjt.box.config.ProotConfigManager;
+import com.mjt.box.config.ProotConfigManager.ProotConfig;
 import com.mjt.box.config.StartupScriptManager;
 import com.mjt.box.engine.ProotOrchestrator;
 import com.mjt.box.i18n.I18n;
@@ -10,7 +15,12 @@ import com.mjt.box.network.ServiceEndpoint;
 import com.mjt.box.network.SimpleJsonParser;
 import com.mjt.box.network.VirtualNetworkManager;
 import com.mjt.box.network.multiplexer.ProtocolType;
+import com.mjt.box.paper.PaperPortBridge;
+import com.mjt.box.paper.PaperPortBridge.SniffAction;
 import com.mjt.box.provision.DistroProvisioner;
+import com.mjt.box.provision.ProotReleaseResolver;
+import com.mjt.box.provision.ProotReleaseResolver.ProotReleaseInfo;
+import com.mjt.box.registry.DistroManager;
 import com.mjt.box.service.DaemonConfigs.AccountDirectoryConfig;
 import com.mjt.box.ui.ConsoleMenu;
 import com.sun.net.httpserver.HttpServer;
@@ -52,6 +62,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -76,11 +87,12 @@ class ServiceIntegrationTest {
             serviceManager.stop();
             serviceManager = null;
         }
+        MjtPaths.setPluginMode(false);
         MjtPaths.init(new File("."));
     }
 
     @Test
-    void initializesConfigDirectoryWithNetworkJsonAndServiceConf() throws Exception {
+    void initializesConfigDirectoryWithNetworkJsonAndServiceDir() throws Exception {
         MjtPaths.init(tempDir.toFile());
 
         ServiceConfigManager.ensureConfigLayout();
@@ -88,11 +100,11 @@ class ServiceIntegrationTest {
 
         Path configDir = tempDir.resolve("config");
         Path netConfigFile = configDir.resolve("network.json");
-        Path serviceFile = configDir.resolve("service.conf");
 
         assertTrue(Files.isDirectory(configDir));
         assertTrue(Files.isRegularFile(netConfigFile));
-        assertTrue(Files.isRegularFile(serviceFile));
+        assertFalse(Files.exists(configDir.resolve("service.conf")), "Obsolete config/service.conf must not be created");
+        assertFalse(Files.exists(configDir.resolve("server.conf")), "Obsolete config/server.conf must not exist");
         assertTrue(Files.isDirectory(configDir.resolve("service")), "Should initialize config/service/ daemon config directory");
         Path sshdFile = configDir.resolve("service/sshd.conf");
         Path sftpFile = configDir.resolve("service/sftp.conf");
@@ -102,8 +114,17 @@ class ServiceIntegrationTest {
         assertTrue(Files.isRegularFile(sshdFile), "config/service/sshd.conf must exist");
         assertTrue(Files.isRegularFile(sftpFile), "config/service/sftp.conf must exist");
         assertTrue(Files.isRegularFile(ftpFile), "config/service/ftp.conf must exist");
-        assertTrue(Files.readString(sshdFile, StandardCharsets.UTF_8).contains("AllowTcpForwarding=all"));
-        assertFalse(Files.exists(configDir.resolve("server.conf")), "Canonical config file must be config/service.conf");
+        String sshdText = Files.readString(sshdFile, StandardCharsets.UTF_8);
+        assertTrue(sshdText.contains("Ip=127.0.0.1"));
+        assertTrue(sshdText.contains("Port=auto"));
+        assertTrue(sshdText.contains("SmartMultiplexerRoute=true"));
+        assertTrue(sshdText.contains("AllowTcpForwarding=all"));
+        String sftpText = Files.readString(sftpFile, StandardCharsets.UTF_8);
+        assertTrue(sftpText.contains("Ip=127.0.0.1"));
+        assertTrue(sftpText.contains("Port=auto"));
+        String ftpText = Files.readString(ftpFile, StandardCharsets.UTF_8);
+        assertTrue(ftpText.contains("Ip=127.0.0.1"));
+        assertTrue(ftpText.contains("PassivePorts=auto"));
 
         String netJson = Files.readString(netConfigFile, StandardCharsets.UTF_8);
         Map<String, Object> parsedNet = SimpleJsonParser.parseObject(netJson);
@@ -115,10 +136,6 @@ class ServiceIntegrationTest {
         assertTrue(accountText.contains("ftp=false"));
         assertTrue(accountText.contains("username=mjt"));
         assertTrue(accountText.contains("password="));
-
-        String serviceText = Files.readString(serviceFile, StandardCharsets.UTF_8);
-        assertFalse(serviceText.contains("sftp-username="), "Credentials must not be duplicated in service.conf");
-        assertFalse(serviceText.contains("ftp-username="), "Credentials must not be duplicated in service.conf");
 
         Map<ServiceType, ServiceConfig> all = ServiceConfigManager.loadAll();
         AccountDirectoryConfig accCfg = ServiceConfigManager.loadAccountConfig();
@@ -172,7 +189,11 @@ class ServiceIntegrationTest {
         assertFalse(SimpleJsonParser.parseObject(Files.readString(migratedNet, StandardCharsets.UTF_8)).containsKey("service"));
 
         Map<ServiceType, ServiceConfig> migratedSvc = ServiceConfigManager.loadAll();
-        assertTrue(Files.isRegularFile(tempDir.resolve("config/service.conf")));
+        assertFalse(Files.exists(tempDir.resolve("config/service.conf")));
+        assertTrue(Files.isRegularFile(tempDir.resolve("config/service/account.conf")));
+        assertTrue(Files.isRegularFile(tempDir.resolve("config/service/sshd.conf")));
+        assertTrue(Files.isRegularFile(tempDir.resolve("config/service/sftp.conf")));
+        assertTrue(Files.isRegularFile(tempDir.resolve("config/service/ftp.conf")));
         assertEquals("oldssh", migratedSvc.get(ServiceType.SSH).getUsername());
         assertEquals("oldssh", migratedSvc.get(ServiceType.SFTP).getUsername());
         assertEquals("oldssh", migratedSvc.get(ServiceType.FTP).getUsername());
@@ -228,8 +249,23 @@ class ServiceIntegrationTest {
                 StandardCharsets.UTF_8);
 
         Map<ServiceType, ServiceConfig> all = ServiceConfigManager.loadAll();
-        assertTrue(Files.isRegularFile(tempDir.resolve("config/service.conf")));
-        assertTrue(Files.isRegularFile(tempDir.resolve("config/server.conf.bak")));
+        assertTrue(Files.isRegularFile(tempDir.resolve("config/service/account.conf")));
+        assertTrue(Files.isRegularFile(tempDir.resolve("config/service/sshd.conf")));
+        assertFalse(Files.exists(tempDir.resolve("config/service.conf")),
+                "Obsolete config/service.conf must not remain after migration");
+        assertFalse(Files.exists(tempDir.resolve("config/server.conf")),
+                "Obsolete config/server.conf must be deleted after migration");
+        assertFalse(Files.exists(tempDir.resolve("config/server.conf.bak")),
+                "No leftover server.conf.bak should remain in config/");
+
+        // Verify leftover server.conf and service.conf are migrated & deleted even when config/service/ already exists
+        Files.writeString(tempDir.resolve("config/server.conf"), "stale=1\n", StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("config/service.conf"), "stale=1\nssh-port=2244\n", StandardCharsets.UTF_8);
+        ServiceConfigManager.ensureConfigLayout();
+        assertFalse(Files.exists(tempDir.resolve("config/server.conf")),
+                "ensureConfigLayout must purge leftover config/server.conf");
+        assertFalse(Files.exists(tempDir.resolve("config/service.conf")),
+                "ensureConfigLayout must purge leftover config/service.conf");
 
         for (ServiceType t : ServiceType.values()) {
             assertEquals("mainuser", all.get(t).getUsername());
@@ -246,7 +282,7 @@ class ServiceIntegrationTest {
     @Test
     void runsConcurrentAndSequentialSshSftpFtpSessionsThroughSmartMultiplexer() throws Exception {
         MjtPaths.init(tempDir.toFile());
-        Files.createDirectories(tempDir.resolve("config"));
+        Files.createDirectories(tempDir.resolve("config/service"));
 
         int sshPort = findFreePort();
         int ftpPort = findFreePort();
@@ -254,17 +290,18 @@ class ServiceIntegrationTest {
         int passiveLow = findFreePort();
         int passiveHigh = passiveLow + 10;
 
-        Files.writeString(tempDir.resolve("config/service.conf"),
-                "ssh-enable=true\n"
-                        + "sftp-enable=true\n"
-                        + "ftp-enable=true\n"
-                        + "smart-multiplexer-route=true\n"
-                        + "ip=127.0.0.1\n"
-                        + "max-sessions=0\n"
-                        + "username=mjt\npassword=SecretUnified123\n"
-                        + "ssh-port=" + sshPort + "\nssh-shell-mode=host\n"
-                        + "sftp-port=auto\nsftp-root-dir=auto\nsftp-read-only=false\n"
-                        + "ftp-port=" + ftpPort + "\nftp-root-dir=auto\nftp-passive-ports=" + passiveLow + "-" + passiveHigh + "\n",
+        Files.writeString(tempDir.resolve("config/service/account.conf"),
+                "ssh=true\nsftp=true\nftp=true\nusername=mjt\npassword=SecretUnified123\n"
+                        + "root-dir=auto\nread-only=false\nshell-mode=host\n",
+                StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("config/service/sshd.conf"),
+                "Ip=127.0.0.1\nPort=" + sshPort + "\nSmartMultiplexerRoute=true\nMaxSessions=0\nShellMode=host\n",
+                StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("config/service/sftp.conf"),
+                "Ip=127.0.0.1\nPort=auto\nSmartMultiplexerRoute=true\n",
+                StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("config/service/ftp.conf"),
+                "Ip=127.0.0.1\nPort=" + ftpPort + "\nSmartMultiplexerRoute=true\nPassivePorts=" + passiveLow + "-" + passiveHigh + "\n",
                 StandardCharsets.UTF_8);
 
         Files.writeString(tempDir.resolve("config/network.json"),
@@ -389,22 +426,23 @@ class ServiceIntegrationTest {
     @Test
     void respectsSmartPlexRouteFalseAndReadOnlySftp() throws Exception {
         MjtPaths.init(tempDir.toFile());
-        Files.createDirectories(tempDir.resolve("config"));
+        Files.createDirectories(tempDir.resolve("config/service"));
 
         int sshPort = findFreePort();
         int sftpPort = findFreePort();
         int ftpPort = findFreePort();
 
-        Files.writeString(tempDir.resolve("config/service.conf"),
-                "ssh-enable=true\n"
-                        + "sftp-enable=true\n"
-                        + "ftp-enable=true\n"
-                        + "smart-multiplexer-route=false\n"
-                        + "ip=127.0.0.1\n"
-                        + "username=mjt\npassword=DirectUnifiedPass\n"
-                        + "ssh-port=" + sshPort + "\nssh-shell-mode=host\n"
-                        + "sftp-port=" + sftpPort + "\nsftp-read-only=true\n"
-                        + "ftp-port=" + ftpPort + "\n",
+        Files.writeString(tempDir.resolve("config/service/account.conf"),
+                "ssh=true\nsftp=true\nftp=true\nusername=mjt\npassword=DirectUnifiedPass\nshell-mode=host\n",
+                StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("config/service/sshd.conf"),
+                "Ip=127.0.0.1\nPort=" + sshPort + "\nSmartMultiplexerRoute=false\nShellMode=host\n",
+                StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("config/service/sftp.conf"),
+                "Ip=127.0.0.1\nPort=" + sftpPort + "\nSmartMultiplexerRoute=false\nReadOnly=true\n",
+                StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("config/service/ftp.conf"),
+                "Ip=127.0.0.1\nPort=" + ftpPort + "\nSmartMultiplexerRoute=false\n",
                 StandardCharsets.UTF_8);
 
         Files.writeString(tempDir.resolve("sample.txt"), "read-only-check", StandardCharsets.UTF_8);
@@ -439,16 +477,14 @@ class ServiceIntegrationTest {
     @Test
     void supportsCtrlCInterruptHistoryAndScreenClearInVirtualPty() throws Exception {
         MjtPaths.init(tempDir.toFile());
-        Files.createDirectories(tempDir.resolve("config"));
+        Files.createDirectories(tempDir.resolve("config/service"));
 
         int sshPort = findFreePort();
-        Files.writeString(tempDir.resolve("config/service.conf"),
-                "ssh-enable=true\n"
-                        + "sftp-enable=false\n"
-                        + "ftp-enable=false\n"
-                        + "smart-multiplexer-route=false\n"
-                        + "ip=127.0.0.1\n"
-                        + "username=mjt\npassword=PtyPass123\nssh-port=" + sshPort + "\nssh-shell-mode=host\n",
+        Files.writeString(tempDir.resolve("config/service/account.conf"),
+                "ssh=true\nsftp=false\nftp=false\nusername=mjt\npassword=PtyPass123\nshell-mode=host\n",
+                StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("config/service/sshd.conf"),
+                "Ip=127.0.0.1\nPort=" + sshPort + "\nSmartMultiplexerRoute=false\nShellMode=host\n",
                 StandardCharsets.UTF_8);
 
         serviceManager = new ServiceManager();
@@ -543,12 +579,15 @@ class ServiceIntegrationTest {
     @Test
     void usesMjtBoxAsDefaultSshPromptHostAndSupportsCustomHostname() throws Exception {
         MjtPaths.init(tempDir.toFile());
-        Files.createDirectories(tempDir.resolve("config"));
+        Files.createDirectories(tempDir.resolve("config/service"));
         boolean win = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
 
-        // 1. Không cấu hình hostname -> mặc định là 'mjt-box' (không hiển thị ip=127.0.0.1)
-        Files.writeString(tempDir.resolve("config/service.conf"),
-                "ssh-enable=true\nip=127.0.0.1\nusername=admin\npassword=Pass123\n",
+        // 1. Không cấu hình Hostname trong config/service/sshd.conf -> mặc định là 'mjt-box'
+        Files.writeString(tempDir.resolve("config/service/account.conf"),
+                "ssh=true\nusername=admin\npassword=Pass123\n",
+                StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("config/service/sshd.conf"),
+                "Ip=127.0.0.1\nHostname=\n",
                 StandardCharsets.UTF_8);
         ServiceConfig defaultCfg = ServiceConfigManager.load(ServiceType.SSH);
         assertEquals("mjt-box", defaultCfg.resolvePromptHost());
@@ -568,10 +607,9 @@ class ServiceIntegrationTest {
                     "Expected default PS1 host 'mjt-box', got: " + ps1);
         }
 
-        // 2. Có thêm hostname tùy chỉnh trong config/service.config -> dùng hostname đó
-        Files.deleteIfExists(tempDir.resolve("config/service.conf"));
-        Files.writeString(tempDir.resolve("config/service.config"),
-                "ssh-enable=true\nip=127.0.0.1\nhostname=mc.example.com\nusername=admin\npassword=Pass123\n",
+        // 2. Có thêm Hostname tùy chỉnh trong config/service/sshd.conf -> dùng hostname đó
+        Files.writeString(tempDir.resolve("config/service/sshd.conf"),
+                "Ip=127.0.0.1\nHostname=mc.example.com\n",
                 StandardCharsets.UTF_8);
         ServiceConfig namedCfg = ServiceConfigManager.load(ServiceType.SSH);
         assertEquals("mc.example.com", namedCfg.resolvePromptHost());
@@ -642,8 +680,9 @@ class ServiceIntegrationTest {
         int muxPort = findFreePort();
 
         try {
-            Files.writeString(tempDir.resolve("config/service.conf"),
-                    "ssh-enable=false\nsftp-enable=false\nftp-enable=false\n", StandardCharsets.UTF_8);
+            Files.createDirectories(tempDir.resolve("config/service"));
+            Files.writeString(tempDir.resolve("config/service/account.conf"),
+                    "ssh=false\nsftp=false\nftp=false\nusername=mjt\npassword=UnusedPass1\n", StandardCharsets.UTF_8);
             Files.writeString(tempDir.resolve("config/network.json"),
                     "{\n"
                             + "  \"enabled\": true,\n"
@@ -780,8 +819,9 @@ class ServiceIntegrationTest {
         int muxPort = findFreePort();
 
         try {
-            Files.writeString(tempDir.resolve("config/service.conf"),
-                    "ssh-enable=false\nsftp-enable=false\nftp-enable=false\n", StandardCharsets.UTF_8);
+            Files.createDirectories(tempDir.resolve("config/service"));
+            Files.writeString(tempDir.resolve("config/service/account.conf"),
+                    "ssh=false\nsftp=false\nftp=false\nusername=mjt\npassword=UnusedPass1\n", StandardCharsets.UTF_8);
             Files.writeString(tempDir.resolve("config/network.json"),
                     "{\n"
                             + "  \"enabled\": true,\n"
@@ -1070,13 +1110,18 @@ class ServiceIntegrationTest {
             assertEquals("Không xác định (Fallback)", ProtocolType.UNKNOWN.getDescription());
 
             ConfigManager.loadConfig();
-            String confText = Files.readString(tempDir.resolve("mjt.conf"), StandardCharsets.UTF_8);
-            assertTrue(confText.contains("language=ask"));
+            Path generalConf = tempDir.resolve("config/general.conf");
+            Path prootConf = tempDir.resolve("config/proot-config.conf");
+            assertTrue(Files.isRegularFile(generalConf), "config/general.conf must exist");
+            assertTrue(Files.isRegularFile(prootConf), "config/proot-config.conf must exist");
 
             ConfigManager.updateLanguageSetting("en");
-            String updatedConf = Files.readString(tempDir.resolve("mjt.conf"), StandardCharsets.UTF_8);
+            String updatedConf = Files.readString(generalConf, StandardCharsets.UTF_8);
             assertTrue(updatedConf.contains("language=en"));
-            assertEquals("en", ConfigManager.get("language", ""));
+
+            // Second preload simulates next startup -> saved language persists (ask once!)
+            ConfigManager.preloadSilent();
+            assertEquals("en", I18n.normalizeLocale(ConfigManager.get("language", "ask")));
         } finally {
             I18n.setLocale(previousLocale);
         }
@@ -1113,14 +1158,12 @@ class ServiceIntegrationTest {
             echoThread.setDaemon(true);
             echoThread.start();
 
-            Files.writeString(tempDir.resolve("config/service.conf"),
-                    "ssh-enable=true\n"
-                            + "sftp-enable=false\n"
-                            + "ftp-enable=false\n"
-                            + "smart-multiplexer-route=true\n"
-                            + "ip=127.0.0.1\n"
-                            + "username=mjt\npassword=SecretFwd123\n"
-                            + "ssh-port=" + sshPort + "\nssh-shell-mode=host\n",
+            Files.createDirectories(tempDir.resolve("config/service"));
+            Files.writeString(tempDir.resolve("config/service/account.conf"),
+                    "ssh=true\nsftp=false\nftp=false\nusername=mjt\npassword=SecretFwd123\nshell-mode=host\n",
+                    StandardCharsets.UTF_8);
+            Files.writeString(tempDir.resolve("config/service/sshd.conf"),
+                    "Ip=127.0.0.1\nPort=" + sshPort + "\nSmartMultiplexerRoute=true\nShellMode=host\n",
                     StandardCharsets.UTF_8);
 
             Files.writeString(tempDir.resolve("config/network.json"),
@@ -1202,19 +1245,14 @@ class ServiceIntegrationTest {
             allowedThread.setDaemon(true);
             allowedThread.start();
 
-            Files.writeString(tempDir.resolve("config/service.conf"),
-                    "ssh-enable=true\n"
-                            + "sftp-enable=false\n"
-                            + "ftp-enable=false\n"
-                            + "smart-multiplexer-route=false\n"
-                            + "ip=127.0.0.1\n"
-                            + "username=mjt\npassword=PolicyPass123\n"
-                            + "ssh-port=" + sshPort + "\nssh-shell-mode=host\n",
+            Files.writeString(tempDir.resolve("config/service/account.conf"),
+                    "ssh=true\nsftp=false\nftp=false\nusername=mjt\npassword=PolicyPass123\nshell-mode=host\n",
                     StandardCharsets.UTF_8);
 
             Path sshdConf = tempDir.resolve("config/service/sshd.conf");
             Files.writeString(sshdConf,
-                    "AllowTcpForwarding=local\n"
+                    "Ip=127.0.0.1\nPort=" + sshPort + "\nSmartMultiplexerRoute=false\nShellMode=host\n"
+                            + "AllowTcpForwarding=local\n"
                             + "PermitOpen=127.0.0.1:" + allowedPort + "\n"
                             + "PermitTTY=no\n"
                             + "PermitExec=yes\n",
@@ -1298,12 +1336,14 @@ class ServiceIntegrationTest {
         int passiveLow = findFreePort();
         int passiveHigh = passiveLow + 8;
 
-        Files.writeString(tempDir.resolve("config/service.conf"),
-                "smart-multiplexer-route=false\n"
-                        + "ip=127.0.0.1\n"
-                        + "ssh-port=" + sshPort + "\nssh-shell-mode=host\n"
-                        + "sftp-port=auto\n"
-                        + "ftp-port=" + ftpPort + "\nftp-passive-ports=" + passiveLow + "-" + passiveHigh + "\n",
+        Files.writeString(tempDir.resolve("config/service/sshd.conf"),
+                "Ip=127.0.0.1\nPort=" + sshPort + "\nSmartMultiplexerRoute=false\nShellMode=host\n",
+                StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("config/service/sftp.conf"),
+                "Ip=127.0.0.1\nPort=auto\nSmartMultiplexerRoute=false\n",
+                StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("config/service/ftp.conf"),
+                "Ip=127.0.0.1\nPort=" + ftpPort + "\nSmartMultiplexerRoute=false\nPassivePorts=" + passiveLow + "-" + passiveHigh + "\n",
                 StandardCharsets.UTF_8);
 
         Path accountConf = tempDir.resolve("config/service/account.conf");
@@ -1393,6 +1433,532 @@ class ServiceIntegrationTest {
         assertFalse(ServiceConfigManager.load(ServiceType.SSH).isEnabled());
         assertTrue(ServiceConfigManager.load(ServiceType.SFTP).isEnabled());
         assertFalse(ServiceConfigManager.load(ServiceType.FTP).isEnabled());
+    }
+
+    @Test
+    void managesProotConfigChannelsAndGitHubVersionResolution() throws Exception {
+        MjtPaths.init(tempDir.toFile());
+        // Seed legacy mjt.conf to verify automatic migration into general.conf + proot-config.conf
+        Files.writeString(tempDir.resolve("mjt.conf"),
+                "language=en\nforce-architecture=aarch64\nauto-boot-os=ubuntu-22.04\nproot-seccomp=false\n",
+                StandardCharsets.UTF_8);
+
+        ConfigManager.loadConfig();
+        Path generalPath = tempDir.resolve("config/general.conf");
+        Path prootPath = tempDir.resolve("config/proot-config.conf");
+        assertTrue(Files.isRegularFile(generalPath));
+        assertTrue(Files.isRegularFile(prootPath));
+        assertEquals("en", ConfigManager.get("language", ""));
+        assertEquals("aarch64", ConfigManager.get("force-architecture", ""));
+
+        ProotConfig pCfg = ProotConfigManager.getConfig();
+        assertEquals("auto", pCfg.getVersion());
+        assertEquals("stable", pCfg.getChannel());
+        assertEquals("github", pCfg.getSource());
+        assertEquals("ubuntu-22.04", pCfg.getAutoBootOs());
+        assertEquals("false", pCfg.getProotSeccomp());
+
+        String sampleReleases = "[\n"
+                + "  {\n"
+                + "    \"tag_name\": \"v5.5.0\",\n"
+                + "    \"prerelease\": false,\n"
+                + "    \"draft\": false,\n"
+                + "    \"published_at\": \"2026-10-02T19:45:09Z\",\n"
+                + "    \"assets\": [\n"
+                + "      { \"name\": \"proot\", \"browser_download_url\": \"https://github.com/proot-me/proot/releases/download/v5.5.0/proot\" },\n"
+                + "      { \"name\": \"SHA256SUMS\", \"browser_download_url\": \"https://github.com/proot-me/proot/releases/download/v5.5.0/SHA256SUMS\" }\n"
+                + "    ]\n"
+                + "  },\n"
+                + "  {\n"
+                + "    \"tag_name\": \"v5.6.0-beta.1\",\n"
+                + "    \"prerelease\": true,\n"
+                + "    \"draft\": false,\n"
+                + "    \"published_at\": \"2026-11-15T10:00:00Z\",\n"
+                + "    \"assets\": [\n"
+                + "      { \"name\": \"proot-x86_64-static\", \"browser_download_url\": \"https://github.com/proot-me/proot/releases/download/v5.6.0-beta.1/proot-x86_64-static\" }\n"
+                + "    ]\n"
+                + "  },\n"
+                + "  {\n"
+                + "    \"tag_name\": \"v5.4.1\",\n"
+                + "    \"prerelease\": false,\n"
+                + "    \"draft\": false,\n"
+                + "    \"assets\": [\n"
+                + "      { \"name\": \"proot\", \"browser_download_url\": \"https://github.com/proot-me/proot/releases/download/v5.4.1/proot\" }\n"
+                + "    ]\n"
+                + "  }\n"
+                + "]";
+
+        // 1. Stable channel picks v5.5.0 from GitHub over older 5.4.1 and newer beta
+        ProotReleaseInfo stableRel = ProotReleaseResolver.selectReleaseFromGitHubJson(
+                sampleReleases, "[]", "{}",
+                new ProotConfig("auto", "stable", "github", "", true, false, "", true, "auto"),
+                "x86_64");
+        assertNotNull(stableRel);
+        assertEquals("5.5.0", stableRel.getVersion());
+        assertEquals("github", stableRel.getSource());
+        assertEquals("https://github.com/proot-me/proot/releases/download/v5.5.0/proot", stableRel.getDownloadUrl());
+        assertTrue(ProotReleaseResolver.compareVersions(stableRel.getVersion(), "5.4.0-r2") > 0);
+        assertEquals(0, ProotReleaseResolver.compareVersions("5.5.0", "5.5.0-25dc6a31"),
+                "Official PRoot release commit suffix (-25dc6a31) must match v5.5.0 without false update warning");
+        assertTrue(ProotReleaseResolver.compareVersions("5.5.0", "5.5.0-beta.1") > 0);
+
+        // 2. Beta channel resolves v5.6.0-beta.1
+        ProotReleaseInfo betaRel = ProotReleaseResolver.selectReleaseFromGitHubJson(
+                sampleReleases, "[]", "{}",
+                new ProotConfig("auto", "beta", "github", "", true, false, "", true, "auto"),
+                "x86_64");
+        assertNotNull(betaRel);
+        assertEquals("5.6.0-beta.1", betaRel.getVersion());
+
+        // 3. Nightly / Dev channel uses master commit hash + GitLab CI x86_64 fallback
+        String sampleCommit = "{\"sha\":\"abcdef1234567890\",\"commit\":{\"committer\":{\"date\":\"2026-12-09T12:00:00Z\"}}}";
+        ProotReleaseInfo nightlyRel = ProotReleaseResolver.selectReleaseFromGitHubJson(
+                sampleReleases, "[]", sampleCommit,
+                new ProotConfig("auto", "nightly", "github", "", true, false, "", true, "auto"),
+                "x86_64");
+        assertNotNull(nightlyRel);
+        assertEquals("5.5.0-nightly+abcdef1", nightlyRel.getVersion());
+
+        // 4. Pinned version picks 5.4.1 explicitly
+        ProotReleaseInfo pinnedRel = ProotReleaseResolver.selectReleaseFromGitHubJson(
+                sampleReleases, "[]", "{}",
+                new ProotConfig("5.4.1", "stable", "github", "", true, false, "", true, "auto"),
+                "x86_64");
+        assertNotNull(pinnedRel);
+        assertEquals("5.4.1", pinnedRel.getVersion());
+
+        // 5. Custom download link expands placeholders and recognizes GitHub priority vs custom mirror
+        ProotConfig customGh = new ProotConfig("5.5.0", "stable", "github",
+                "https://github.com/custom/proot/releases/download/{tag}/proot-{arch}", true, false, "", true, "auto");
+        ProotReleaseInfo expandedGh = ProotReleaseResolver.buildCustomReleaseInfo(customGh, "aarch64", "stable", stableRel);
+        assertEquals("https://github.com/custom/proot/releases/download/v5.5.0/proot-aarch64", expandedGh.getDownloadUrl());
+        assertEquals("custom (github)", expandedGh.getSource());
+    }
+
+    @Test
+    void executesMjtboxCliAcrossStartupPromptsAndProotIpc() throws Exception {
+        String previousLocale = I18n.getCurrentLocale();
+        try {
+            MjtPaths.init(tempDir.toFile());
+            I18n.setLocale("en");
+            ConfigManager.loadConfig();
+            ServiceConfigManager.ensureConfigLayout();
+            NetworkConfig.ensureConfigFile();
+
+            // 1. CLI execution during ConsoleMenu language startup prompt before answering '1'
+            ByteArrayOutputStream menuOut = new ByteArrayOutputStream();
+            String chosenLang = ConsoleMenu.selectLanguage(
+                    new ByteArrayInputStream("mjtbox version\n1\n".getBytes(StandardCharsets.UTF_8)),
+                    new PrintStream(menuOut, true, StandardCharsets.UTF_8));
+            assertEquals("en", chosenLang);
+            String renderedMenu = menuOut.toString(StandardCharsets.UTF_8);
+            assertTrue(renderedMenu.contains("MJT Box"), "Startup prompt must execute 'mjtbox version' inline");
+
+            // 2. Setting get/set and PRoot config subcommands via mjtbox CLI
+            CliResult setChan = MjtCliEngine.executeLine("mjtbox proot channel nightly", "test", "standalone");
+            assertEquals(0, setChan.getExitCode());
+            assertEquals("nightly", ProotConfigManager.getConfig().getChannel());
+
+            CliResult setLang = MjtCliEngine.executeLine("mjtbox setting set language vi", "test", "standalone");
+            assertEquals(0, setLang.getExitCode());
+            assertEquals("vi", I18n.getCurrentLocale());
+            assertTrue(Files.readString(tempDir.resolve("config/general.conf"), StandardCharsets.UTF_8)
+                    .contains("language=vi"));
+
+            CliResult setUrl = MjtCliEngine.executeLine(
+                    "mjtbox proot custom-url https://github.com/proot-me/proot/releases/download/{tag}/proot",
+                    "test", "standalone");
+            assertEquals(0, setUrl.getExitCode());
+            assertEquals("https://github.com/proot-me/proot/releases/download/{tag}/proot",
+                    ProotConfigManager.getConfig().getCustomDownloadUrl());
+
+            CliResult getUrl = MjtCliEngine.executeLine("mjtbox setting get proot.custom-download-url", "test", "standalone");
+            assertEquals(0, getUrl.getExitCode());
+            assertTrue(getUrl.getOutput().contains("github.com/proot-me/proot"));
+
+            CliResult setSshPort = MjtCliEngine.executeLine("mjtbox setting set sshd.port 2245", "test", "standalone");
+            assertEquals(0, setSshPort.getExitCode());
+            assertTrue(Files.readString(tempDir.resolve("config/service/sshd.conf"), StandardCharsets.UTF_8)
+                    .contains("Port=2245"));
+            assertFalse(Files.exists(tempDir.resolve("config/service.conf")));
+            CliResult getSshPort = MjtCliEngine.executeLine("mjtbox setting get ssh-port", "test", "standalone");
+            assertEquals(0, getSshPort.getExitCode());
+            assertTrue(getSshPort.getOutput().contains("2245"));
+
+            // 3. Guest PRoot scripts + IPC bridge execution
+            Path fakeRootfs = tempDir.resolve(".mjt-box/roots/ubuntu-22.04-fs");
+            Files.createDirectories(fakeRootfs.resolve("usr/local/bin"));
+            MjtCliEngine.installGuestCliScripts(fakeRootfs.toFile());
+            Path guestScript = fakeRootfs.resolve("usr/local/bin/mjtbox");
+            assertTrue(Files.isRegularFile(guestScript));
+            String guestScriptBody = Files.readString(guestScript, StandardCharsets.UTF_8);
+            assertTrue(guestScriptBody.contains("setup-confirm-reinstall"));
+            assertTrue(guestScriptBody.contains("setup-select-distro"));
+            assertTrue(guestScriptBody.contains("-ge 6000"));
+            assertFalse(Files.exists(fakeRootfs.resolve("usr/local/bin/mjt-restart")));
+
+            MjtCliEngine.startIpcServer();
+            try {
+                assertTrue(Files.isRegularFile(tempDir.resolve(MjtCliEngine.ALIVE_MARKER)));
+                Path reqFile = tempDir.resolve(MjtCliEngine.REQUESTS_DIR).resolve("testcli_1.req");
+                Path respFile = tempDir.resolve(MjtCliEngine.RESPONSES_DIR).resolve("testcli_1.resp");
+                Files.writeString(reqFile,
+                        "ORIGIN=console\nMODE=standalone\nARG=setting\nARG=get\nARG=proot-channel\n",
+                        StandardCharsets.UTF_8);
+
+                long deadline = System.currentTimeMillis() + 5000L;
+                while (!Files.isRegularFile(respFile) && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(50);
+                }
+                assertTrue(Files.isRegularFile(respFile), "IPC daemon must respond to PRoot CLI request");
+                String respText = Files.readString(respFile, StandardCharsets.UTF_8);
+                assertTrue(respText.contains("EXIT=0"));
+                assertTrue(respText.contains("proot.proot-channel=nightly"));
+            } finally {
+                MjtCliEngine.stopIpcServer();
+            }
+        } finally {
+            I18n.setLocale(previousLocale);
+        }
+    }
+
+    @Test
+    void detectsContainerPtraceBlockAndParsesKernelDiagnostics() {
+        String sampleError = "exit=1 [proot error: ptrace(TRACEME): Operation not permitted\n"
+                + "proot error: execve(\"/usr/bin/bash\"): Operation not permitted]";
+        assertTrue(ProotOrchestrator.isPtraceDeniedError(sampleError));
+        assertFalse(ProotOrchestrator.isPtraceDeniedError("exit=127 [proot: not found]"));
+
+        String sampleProcStatus = "Name:\tjava\n"
+                + "NoNewPrivs:\t1\n"
+                + "CapEff:\t00000000a80425fb\n"
+                + "Seccomp:\t2\n";
+        String diag = ProotOrchestrator.parseKernelPtraceDiagnostics(sampleProcStatus, "1");
+        assertTrue(diag.contains("NoNewPrivs=1"));
+        assertTrue(diag.contains("Seccomp=2"));
+        assertTrue(diag.contains("CapEff=00000000a80425fb"));
+        assertTrue(diag.contains("yama_ptrace_scope=1"));
+    }
+
+    @Test
+    void pluginModeDisablesMinecraftEndpointsByDefaultUnlessExplicitlyEnabled() throws Exception {
+        MjtPaths.init(tempDir.toFile());
+        MjtPaths.setPluginMode(true);
+
+        NetworkConfig.ensureConfigFile();
+        String generatedJson = Files.readString(tempDir.resolve("config/network.json"), StandardCharsets.UTF_8);
+        NetworkConfig defaultPluginCfg = NetworkConfig.load();
+
+        assertTrue(defaultPluginCfg.isSharePaperPort(),
+                "Plugin mode should enable share_paper_port by default");
+        assertTrue(generatedJson.contains("\"minecraft_pc\""),
+                "Generated network.json should contain minecraft_pc section");
+        assertTrue(generatedJson.contains("\"minecraft_pe\""),
+                "Generated network.json should contain minecraft_pe section");
+        assertNull(findEndpointByName(defaultPluginCfg.getTcpOtherServices(), "minecraft_pc"),
+                "minecraft_pc must default to enabled=false (excluded) when running as Plugin");
+        assertNull(findEndpointByName(defaultPluginCfg.getTcpOtherServices(), "minecraft_pe"),
+                "TCP minecraft_pe must default to enabled=false (excluded) when running as Plugin");
+        assertNull(findEndpointByName(defaultPluginCfg.getUdpOtherServices(), "minecraft_pe"),
+                "UDP minecraft_pe must default to enabled=false (excluded) when running as Plugin");
+
+        // Omitted "enabled" flag in plugin mode still stays disabled; explicit "enabled": true turns it on
+        Path netFile = tempDir.resolve("config/network.json");
+        Files.writeString(netFile, "{\n"
+                + "  \"enabled\": true,\n"
+                + "  \"smart_multiplexer\": {\n"
+                + "    \"enabled\": true,\n"
+                + "    \"share_paper_port\": true,\n"
+                + "    \"listen_port\": 25565\n"
+                + "  },\n"
+                + "  \"tcp\": {\n"
+                + "    \"minecraft_pc\": {\n"
+                + "      \"enabled\": true,\n"
+                + "      \"type\": \"tcp\",\n"
+                + "      \"ip\": \"127.0.0.1\",\n"
+                + "      \"listen_port\": 25566\n"
+                + "    }\n"
+                + "  },\n"
+                + "  \"udp\": {\n"
+                + "    \"minecraft_pe\": {\n"
+                + "      \"type\": \"udp\",\n"
+                + "      \"ip\": \"127.0.0.1\",\n"
+                + "      \"listen_port\": 19132\n"
+                + "    }\n"
+                + "  }\n"
+                + "}\n", StandardCharsets.UTF_8);
+
+        NetworkConfig reloaded = NetworkConfig.load();
+        ServiceEndpoint enabledPc = findEndpointByName(reloaded.getTcpOtherServices(), "minecraft_pc");
+        assertNotNull(enabledPc, "Explicit \"enabled\": true must activate minecraft_pc in Plugin mode");
+        assertTrue(enabledPc.isEnabled());
+        assertNull(findEndpointByName(reloaded.getUdpOtherServices(), "minecraft_pe"),
+                "Omitted \"enabled\" on minecraft_pe must stay disabled in Plugin mode");
+
+        // In standalone mode, the same omitted "enabled" flag defaults to true
+        MjtPaths.setPluginMode(false);
+        NetworkConfig standaloneReload = NetworkConfig.load();
+        ServiceEndpoint standalonePe = findEndpointByName(standaloneReload.getUdpOtherServices(), "minecraft_pe");
+        assertNotNull(standalonePe, "Omitted \"enabled\" on minecraft_pe should default to true in Standalone mode");
+        assertTrue(standalonePe.isEnabled());
+    }
+
+    private static ServiceEndpoint findEndpointByName(List<ServiceEndpoint> endpoints, String name) {
+        if (endpoints == null || name == null) {
+            return null;
+        }
+        for (ServiceEndpoint ep : endpoints) {
+            if (name.equalsIgnoreCase(ep.getName())) {
+                return ep;
+            }
+        }
+        return null;
+    }
+
+    @Test
+    void paperPortBridgeClassifiesInitialPacketsForPort25565Sharing() throws Exception {
+        byte[] empty = new byte[0];
+        assertEquals(SniffAction.NEED_MORE_BYTES, PaperPortBridge.evaluateInitialBytes(empty, 0, false));
+        assertEquals(SniffAction.PASS_TO_MINECRAFT, PaperPortBridge.evaluateInitialBytes(empty, 0, true));
+
+        byte[] legacyPing = new byte[] { (byte) 0xFE, 0x01 };
+        assertEquals(SniffAction.PASS_TO_MINECRAFT,
+                PaperPortBridge.evaluateInitialBytes(legacyPing, legacyPing.length, false));
+
+        byte[] modernHandshake = new byte[] {
+                0x10, 0x00,
+                (byte) 0xFD, 0x05,
+                0x09, 'l', 'o', 'c', 'a', 'l', 'h', 'o', 's', 't',
+                0x63, (byte) 0xDD,
+                0x02
+        };
+        assertEquals(SniffAction.PASS_TO_MINECRAFT,
+                PaperPortBridge.evaluateInitialBytes(modernHandshake, modernHandshake.length, false));
+
+        byte[] sshBanner = "SSH-2.0-OpenSSH_9.0\r\n".getBytes(StandardCharsets.US_ASCII);
+        assertEquals(SniffAction.RELAY_TO_SMARTPLEX,
+                PaperPortBridge.evaluateInitialBytes(sshBanner, sshBanner.length, false));
+
+        byte[] httpGet = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n".getBytes(StandardCharsets.US_ASCII);
+        assertEquals(SniffAction.RELAY_TO_SMARTPLEX,
+                PaperPortBridge.evaluateInitialBytes(httpGet, httpGet.length, false));
+
+        byte[] tlsHello = new byte[] { 0x16, 0x03, 0x01, 0x00, 0x20 };
+        assertEquals(SniffAction.RELAY_TO_SMARTPLEX,
+                PaperPortBridge.evaluateInitialBytes(tlsHello, tlsHello.length, false));
+
+        byte[] partialUnknown = new byte[] { 0x01, 0x02 };
+        assertEquals(SniffAction.NEED_MORE_BYTES,
+                PaperPortBridge.evaluateInitialBytes(partialUnknown, partialUnknown.length, false));
+        assertEquals(SniffAction.RELAY_TO_SMARTPLEX,
+                PaperPortBridge.evaluateInitialBytes(partialUnknown, partialUnknown.length, true));
+
+        // Extended BungeeCord IP-forwarding Minecraft 1.14+ handshake (> 255 byte host field), both chunked & complete
+        byte[] bungeeAddr = ("play.example.com\0" + "198.51.100.42\0"
+                + "0123456789abcdef0123456789abcdef\0"
+                + "[{\"name\":\"textures\",\"value\":\"" + "A".repeat(320) + "\"}]")
+                .getBytes(StandardCharsets.UTF_8);
+        byte[] bungeeHandshake = buildMinecraftHandshakePacket(477, bungeeAddr, 25565, 2); // protocol 477 = MC 1.14
+        byte[] firstChunk = java.util.Arrays.copyOf(bungeeHandshake, 32);
+        assertEquals(SniffAction.NEED_MORE_BYTES,
+                PaperPortBridge.evaluateInitialBytes(firstChunk, firstChunk.length, false));
+        assertEquals(SniffAction.PASS_TO_MINECRAFT,
+                PaperPortBridge.evaluateInitialBytes(bungeeHandshake, bungeeHandshake.length, false));
+    }
+
+    @Test
+    void pluginYmlTargetsMinecraft114PlusAndMjtboxCommandOnly() throws Exception {
+        try (InputStream is = ServiceIntegrationTest.class.getResourceAsStream("/plugin.yml")) {
+            assertNotNull(is, "plugin.yml must exist on classpath");
+            String yml = new String(is.readAllBytes(), StandardCharsets.UTF_8);
+            assertTrue(yml.contains("api-version: '1.14'"), "plugin.yml must target api-version 1.14+");
+            assertTrue(yml.contains("load: POSTWORLD"), "plugin.yml must use load: POSTWORLD for ViaVersion compatibility");
+            assertTrue(yml.contains("ViaVersion"), "plugin.yml must softdepend ViaVersion");
+            assertTrue(yml.contains("mjtbox:"), "plugin.yml must register mjtbox command");
+            assertTrue(yml.contains("mjtbox.admin:"), "plugin.yml must define mjtbox.admin permission");
+            assertFalse(yml.contains("\n  mjt:\n"), "plugin.yml must not register removed /mjt command");
+            assertFalse(yml.contains("mjt.admin"), "plugin.yml must not define removed mjt.admin permission");
+        }
+    }
+
+    private static byte[] buildMinecraftHandshakePacket(int protocolVersion, byte[] addressBytes,
+                                                        int port, int nextState) throws IOException {
+        ByteArrayOutputStream payload = new ByteArrayOutputStream();
+        writeVarInt(payload, 0x00);
+        writeVarInt(payload, protocolVersion);
+        writeVarInt(payload, addressBytes.length);
+        payload.write(addressBytes);
+        payload.write((port >>> 8) & 0xFF);
+        payload.write(port & 0xFF);
+        writeVarInt(payload, nextState);
+        byte[] body = payload.toByteArray();
+
+        ByteArrayOutputStream packet = new ByteArrayOutputStream();
+        writeVarInt(packet, body.length);
+        packet.write(body);
+        return packet.toByteArray();
+    }
+
+    private static void writeVarInt(ByteArrayOutputStream out, int value) {
+        int v = value;
+        while ((v & ~0x7F) != 0) {
+            out.write((v & 0x7F) | 0x80);
+            v >>>= 7;
+        }
+        out.write(v);
+    }
+
+    @Test
+    void reportsBeta030VersionAndReleaseLabel() {
+        assertEquals("0.3.0", DistroManager.getMjtBoxVersion());
+        assertEquals("beta v0.3.0", DistroManager.getMjtBoxReleaseLabel());
+    }
+
+    @Test
+    void supportsMjtboxSetupDetectionWipeAndSelection() throws Exception {
+        MjtPaths.init(tempDir.toFile());
+        ConfigManager.loadConfig();
+        ServiceConfigManager.ensureConfigLayout();
+        StartupScriptManager.ensureStartupFile();
+        MjtCliEngine.installHostBinScripts();
+
+        assertFalse(DistroProvisioner.hasInstalledRootfs(), "Fresh workspace should have no installed rootfs");
+
+        // Help lists `mjtbox setup` and `mjtbox setup` is dispatched cleanly (never Unknown subcommand)
+        CliResult helpRes = MjtCliEngine.executeLine("mjtbox help", "test", "standalone");
+        assertEquals(0, helpRes.getExitCode());
+        assertTrue(helpRes.getOutput().contains("setup"));
+
+        CliResult cancelRes = MjtCliEngine.executeLine("mjtbox setup cancel", "test", "standalone");
+        assertEquals(0, cancelRes.getExitCode());
+        assertFalse(cancelRes.getOutput().contains("Unknown mjtbox subcommand"));
+
+        CliResult dispatchSetupRes = MjtCliEngine.executeLine("mjtbox setup ubuntu", "test", "standalone");
+        assertFalse(dispatchSetupRes.getOutput().contains("Unknown mjtbox subcommand"));
+
+        // Distro selection supports numeric index and family aliases
+        assertEquals(DistroManager.getAvailableDistros().get(0).getId(),
+                DistroProvisioner.resolveDistroSelection("1").getId());
+        assertTrue(DistroProvisioner.resolveDistroSelection("ubuntu").getId().startsWith("ubuntu"));
+
+        // Interactive Yes/No prompt handles affirmative and negative answers without closing stream
+        assertTrue(ConsoleMenu.askYesNo("Confirm? ",
+                new ByteArrayInputStream("yes\n".getBytes(StandardCharsets.UTF_8)),
+                new PrintStream(new ByteArrayOutputStream())));
+        assertFalse(ConsoleMenu.askYesNo("Confirm? ",
+                new ByteArrayInputStream("n\n".getBytes(StandardCharsets.UTF_8)),
+                new PrintStream(new ByteArrayOutputStream())));
+
+        // Seed existing rootfs + PRoot + config files, then wipe ONLY PRoot & rootfs
+        Path rootfs = tempDir.resolve(".mjt-box/roots/ubuntu-22.04-fs");
+        Files.createDirectories(rootfs.resolve("etc"));
+        Files.writeString(rootfs.resolve("etc/marker"), "old-rootfs", StandardCharsets.UTF_8);
+        Path profile = tempDir.resolve(".mjt-box/profile");
+        Files.writeString(profile, ".mjt-box/roots/ubuntu-22.04-fs|/bin/bash", StandardCharsets.UTF_8);
+        Path prootBin = tempDir.resolve(".mjt-box/proot/bin/proot");
+        Files.createDirectories(prootBin.getParent());
+        Files.writeString(prootBin, "old-proot", StandardCharsets.UTF_8);
+        Path prootVer = tempDir.resolve(".mjt-box/proot-version");
+        Files.writeString(prootVer, "version=5.3.0|source=alpine|channel=stable", StandardCharsets.UTF_8);
+
+        assertTrue(DistroProvisioner.hasInstalledRootfs());
+        assertTrue(DistroProvisioner.describeInstalledRootfs().contains("ubuntu-22.04-fs"));
+
+        DistroProvisioner.wipeProotAndRootfs();
+
+        assertFalse(DistroProvisioner.hasInstalledRootfs(), "Wipe must remove all rootfs entries");
+        assertFalse(Files.exists(rootfs), "Old rootfs directory must be deleted");
+        assertFalse(Files.exists(profile), "Old .mjt-box/profile must be deleted");
+        assertFalse(Files.exists(prootBin), "Old PRoot binary must be deleted");
+        assertFalse(Files.exists(prootVer), "Old proot-version marker must be deleted");
+
+        // Critical user data & configs MUST stay intact
+        assertTrue(Files.isRegularFile(tempDir.resolve("config/general.conf")));
+        assertTrue(Files.isRegularFile(tempDir.resolve("config/service/account.conf")));
+        assertTrue(Files.isRegularFile(tempDir.resolve("startup-commands.sh")));
+        assertTrue(Files.isRegularFile(tempDir.resolve(".mjt-box/bin/mjtbox")));
+    }
+
+    @Test
+    void enforcesMinecraftPlayerAccessWhitelistAndCliAccessCommands() throws Exception {
+        MjtPaths.init(tempDir.toFile());
+        ConfigManager.loadConfig();
+        ServiceConfigManager.ensureConfigLayout();
+        MinecraftPlayerAccessManager.ensureConfigFile();
+
+        Path accessFile = tempDir.resolve(MinecraftPlayerAccessManager.ACCESS_CONFIG_FILE);
+        assertTrue(Files.isRegularFile(accessFile), "config/minecraft-player-access.json must be auto-created");
+
+        UUID steveUuid = UUID.fromString("069a79f4-44e9-4726-a5be-fca90e38aaf5");
+        UUID alexUuid = UUID.fromString("853c80ef-3c37-49fd-aa49-938b674adae6");
+        UUID notchUuid = UUID.fromString("069a79f4-44e9-4726-a5be-fca90e38aaa0");
+
+        // Empty file fails closed for all in-game players
+        assertFalse(MinecraftPlayerAccessManager.isPlayerAuthorized("Steve", steveUuid, "10.0.0.5"),
+                "Empty whitelist must deny in-game players");
+
+        CliResult showEmpty = MjtCliEngine.executeLine("mjtbox access show", "test", "standalone");
+        assertEquals(0, showEmpty.getExitCode());
+        assertEquals(0, MinecraftPlayerAccessManager.loadAll().size());
+
+        // Add full player record: name + UUID + IP
+        CliResult addSteve = MjtCliEngine.executeLine(
+                "mjtbox access add Steve " + steveUuid + " 10.0.0.5", "test", "standalone");
+        assertEquals(0, addSteve.getExitCode());
+
+        String rawJson = Files.readString(accessFile, StandardCharsets.UTF_8);
+        assertTrue(rawJson.contains("\"Steve\""), "JSON key should use player name");
+        assertTrue(rawJson.contains("\"uuid\": \"" + steveUuid + "\""), "JSON entry should store UUID");
+        assertTrue(rawJson.contains("\"ip\": \"10.0.0.5\""), "JSON entry should store IP");
+
+        // Matching checks
+        assertTrue(MinecraftPlayerAccessManager.isPlayerAuthorized("Steve", steveUuid, "10.0.0.5"));
+        assertTrue(MinecraftPlayerAccessManager.isPlayerAuthorized("steve", steveUuid, "10.0.0.5"),
+                "Name lookup must handle case differences cleanly");
+        assertFalse(MinecraftPlayerAccessManager.isPlayerAuthorized("Steve", alexUuid, "10.0.0.5"),
+                "Mismatched UUID must be rejected");
+        assertFalse(MinecraftPlayerAccessManager.isPlayerAuthorized("Steve", steveUuid, "10.0.0.99"),
+                "Mismatched IP must be rejected");
+        assertFalse(MinecraftPlayerAccessManager.isPlayerAuthorized("Alex", steveUuid, "10.0.0.5"),
+                "Unlisted player name must be rejected even if UUID/IP match another entry");
+
+        // Add player without IP pinning -> allows that player+UUID from any IP
+        CliResult addAlex = MjtCliEngine.executeLine(
+                "mjtbox access add Alex " + alexUuid, "test", "standalone");
+        assertEquals(0, addAlex.getExitCode());
+        assertTrue(MinecraftPlayerAccessManager.isPlayerAuthorized("Alex", alexUuid, "192.0.2.44"));
+        assertFalse(MinecraftPlayerAccessManager.isPlayerAuthorized("Alex", steveUuid, "192.0.2.44"));
+
+        // Add via pipe syntax (`name|uuid|ip`) as used by Paper online resolver
+        CliResult addNotch = MjtCliEngine.executeLine(
+                "mjtbox access add Notch|" + notchUuid + "|198.51.100.7", "test", "plugin");
+        assertEquals(0, addNotch.getExitCode());
+        assertTrue(MinecraftPlayerAccessManager.isPlayerAuthorized("Notch", notchUuid, "198.51.100.7"));
+
+        // Show lists all three
+        CliResult showAll = MjtCliEngine.executeLine("mjtbox access show", "test", "standalone");
+        assertEquals(0, showAll.getExitCode());
+        assertTrue(showAll.getOutput().contains("Steve"));
+        assertTrue(showAll.getOutput().contains("Alex"));
+        assertTrue(showAll.getOutput().contains("Notch"));
+
+        // Remove by IP, by UUID, and by player name
+        CliResult rmByIp = MjtCliEngine.executeLine("mjtbox access remove 10.0.0.5", "test", "standalone");
+        assertEquals(0, rmByIp.getExitCode());
+        assertFalse(MinecraftPlayerAccessManager.isPlayerAuthorized("Steve", steveUuid, "10.0.0.5"));
+
+        CliResult rmByUuid = MjtCliEngine.executeLine("mjtbox access remove " + alexUuid, "test", "standalone");
+        assertEquals(0, rmByUuid.getExitCode());
+        assertFalse(MinecraftPlayerAccessManager.isPlayerAuthorized("Alex", alexUuid, "192.0.2.44"));
+
+        CliResult rmByName = MjtCliEngine.executeLine("mjtbox access remove Notch", "test", "standalone");
+        assertEquals(0, rmByName.getExitCode());
+        assertEquals(0, MinecraftPlayerAccessManager.loadAll().size());
+
+        // Check port-bridge translation key no longer carries duplicate [MJTBox] prefix
+        I18n.setLocale(I18n.LANG_EN);
+        I18n.ensureLangFiles();
+        assertFalse(I18n.t("paper.port_bridge_active", 25565, 25565).startsWith("[MJTBox]"));
     }
 
     private static int findFreePort() throws IOException {

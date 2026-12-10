@@ -4,6 +4,42 @@ All notable changes to **MJT Box** are documented in this file.
 
 ---
 
+## [beta v0.3.0] - 2026-12-10
+
+### Added
+- **Strict `/mjtbox` In-Game Player Whitelist (`MinecraftPlayerAccessManager`, `config/minecraft-player-access.json`)**:
+  - In-game players (including OPs or `*` permission holders) are now blocked from `/mjtbox` execution and tab-completion unless explicitly listed in `config/minecraft-player-access.json` matching player name + optional UUID + optional IP (Console/RCON callers remain always allowed).
+  - Added `mjtbox access add <player_name|uuid|ip>`, `mjtbox access remove <player_name|uuid|ip>`, and `mjtbox access show` across both CLI and Paper (auto-resolving live online player UUID and IP in Paper).
+- **Interactive `mjtbox setup` Across SSH / PRoot / Startup CLI / Paper (`MjtCliEngine`, `DistroProvisioner`, `MjtPaperPlugin`)**:
+  - Added standardized `mjtbox setup [distro|number] [--yes|-y|confirm|cancel]` command to the unified `mjtbox` CLI (plus interactive POSIX TTY prompt handling in `/usr/local/bin/mjtbox` and `.mjt-box/bin/mjtbox` over SSH).
+  - First-time runs prompt/install PRoot and download the selected rootfs; repeat runs warn and ask explicit confirmation before wiping **only** `.mjt-box/roots/`, `.mjt-box/profile`, and `.mjt-box/proot/` (preserving `config/`, `startup-commands.sh`, and workspace files), then check & install the latest configured PRoot release and fresh rootfs.
+- **PaperMC Port-25565 Netty Pipeline Bridge (`PaperPortBridge`, `smart_multiplexer.share_paper_port`)**:
+  - Allows PaperMC/Spigot to remain the active owner of the server game port (`server-port`, e.g. `25565`) while inspecting initial bytes on each incoming Netty child channel (`NEED_MORE_BYTES`, `PASS_TO_MINECRAFT`, `RELAY_TO_SMARTPLEX`).
+  - Native Minecraft Java handshakes (including extended BungeeCord/FML forwarding payloads) and `0xFE` legacy pings pass through PaperMC normally without extra hops; non-Minecraft protocols (`SSH`, `SFTP`, `HTTP`, `TLS`, `FTP`, etc.) are automatically relayed over loopback (`127.0.0.1`) to the internal Smart Multiplexer without needing a second open host port.
+  - Enabled by default via `"share_paper_port": true` in `config/network.json` (`NetworkConfig`) with self-loop protection and clean Netty pipeline removal on shutdown.
+  - Set `api-version: '1.14'` in `plugin.yml` to support **Minecraft 1.14+** servers running on **Java 11+**.
+
+### Fixed
+- **ViaVersion / Multi-Version Handshake Compatibility & Plugin Load Order (`plugin.yml`, `PaperPortBridge`, `MjtPaperPlugin`)**:
+  - Switched `plugin.yml` from `load: STARTUP` to `load: POSTWORLD` with `softdepend: [ViaVersion, ViaBackwards, ViaRewind, ProtocolLib, Geyser-Spigot]` so protocol translation plugins finish hooking Netty before MJT Box inspects listener pipelines.
+  - Updated `PaperPortBridge` to peek incoming Netty `ByteBuf` bytes zero-copy and hand the original untouched packet directly to Paper/ViaVersion (`ctx.fireChannelRead(msg)`) before removing itself, plus added startup detection warning admins if `ViaVersion < 5.12` runs on Minecraft `26.3+`.
+  - Removed duplicate `[MJTBox]` prefix in Paper port-bridge log messages.
+
+### Changed
+- **Plugin Mode Minecraft Endpoints Default to Disabled (`NetworkConfig`, `MjtPaths`)**:
+  - Added `MjtPaths.isPluginMode()` detection (enabled in `MjtPaperPlugin`, disabled in `ServerMain`).
+  - When running as a Paper/Spigot plugin, `minecraft_pc` and `minecraft_pe` in `config/network.json` now default to `enabled=false` and activate only when `"enabled": true` is explicitly configured.
+- **Removed `config/service.conf` — Unified Everything Inside `config/service/` (`ServiceConfigManager`, `DaemonConfigs`, `MjtCliEngine`)**:
+  - Removed `config/service.conf` creation and dependency completely; per-daemon `Ip`, `Port`, `SmartMultiplexerRoute`, and `MaxSessions` now live directly alongside daemon tuning parameters inside `config/service/sshd.conf`, `config/service/sftp.conf`, and `config/service/ftp.conf`, while shared credentials/switches/defaults live in `config/service/account.conf`.
+  - Automatically migrates existing `config/service.conf*` and `config/server.conf*` files into `config/service/` (without clobbering existing edits in `account.conf`/`sshd.conf`/`sftp.conf`/`ftp.conf`) and deletes the obsolete files cleanly.
+- **Unified `/mjtbox` Plugin Command & `mjt` Cleanup (`plugin.yml`, `MjtPaperPlugin`, `MjtCliEngine`, `lang/`)**:
+  - Removed the legacy `/mjt` Paper command, `mjt.admin` permission, and `mjt-restart` script wrapper; `/mjtbox` and `mjtbox.admin` are now the sole plugin command and permission.
+  - Replaced remaining `[MJT]`, `[MJT-Engine]`, `[MJT-SSH]`, `[MJT-RESTART-PENDING]`, `MJT FTP`, and `MJT Virtual Network` log/message branding with `MJTBox` / `[MJTBox]` / `[MJTBOX-RESTART-PENDING]`.
+- **Beta Release Channel Packaging (`beta v0.3.0`)**:
+  - Switched Maven build metadata from `release v0.2.2` to `beta v0.3.0` (`pom.xml`, `app.properties`, `DistroManager`, `ProotReleaseResolver` User-Agent), producing `target/mjt-box-beta-0.3.0.jar`.
+
+---
+
 ## [release v0.2.2] - 2026-12-08
 
 ### Added
@@ -14,6 +50,20 @@ All notable changes to **MJT Box** are documented in this file.
 - **Unified Account & Service Switch File (`config/service/account.conf`)**:
   - Separated login accounts (`username`, `password`, per-protocol permissions `allow-ssh`/`allow-sftp`/`allow-ftp`, `read-only`, `root-dir`, `authorized-keys-file`, `shell-mode`), multi-account definitions (`user.<name>.*`), and the 3 top-level service switches (`ssh=true`, `sftp=true`, `ftp=false`) into `config/service/account.conf` with Hot-Reload support.
   - Automatically migrates existing `username`/`password` and service toggles from `config/service.conf` when upgrading from older versions without `account.conf`.
+- **Ask-Once Language Persistence & `config/general.conf` (`ConfigManager`, `ServerMain`, `OutputLogger`)**:
+  - Startup prompts for language **only once** when unconfigured and persists the choice into `config/general.conf` (`language`, `force-architecture`, `cli-prefix`, `restart-confirmation`, `ansi-colors`, `hot-reload-interval-sec`) while migrating legacy `mjt.conf` files seamlessly.
+  - Removed obsolete `config/server.conf` creation/backup retention inside `config/` (`ServiceConfigManager`), migrating any leftover legacy file cleanly into `config/service.conf` before deleting it.
+- **Standardized `mjtbox` CLI Across Startup, PRoot, SSH & Paper (`MjtCliEngine`)**:
+  - Added unified CLI commands (`mjtbox help`, `version`, `status`, `reload`, `restart [--yes]`, `stop`, `lang <en|vi|ask>`, `setting <list|get|set>`, `proot <status|check|update|channel|version|source|custom-url>`) runnable from JAR launch args, interactive startup prompts, inside PRoot / SSH terminals via `.mjt-box/cli` IPC (`/usr/local/bin/mjtbox`), and Paper/Spigot (`mjtbox` command alias).
+- **PRoot Version Checker, Channels & GitHub-First Updater (`config/proot-config.conf`, `ProotConfigManager`, `ProotReleaseResolver`)**:
+  - Added `config/proot-config.conf` supporting `proot-version` (`auto`/`latest`/pinned e.g. `5.5.0`), `proot-channel` (`stable`, `beta`, `dev`, `nightly`), `proot-source` (`github` priority default, `auto`, `alpine`, `gitlab`, `custom`), `custom-download-url` (with GitHub preference guidance), `check-latest-on-startup`, and `auto-update`.
+  - Resolves upstream `proot-me/proot` releases (detecting newer `v5.5.0` builds, SHA-256 checksums, ZIP/APK/TAR.GZ/ELF payloads, and CPU architecture compatibility).
+
+### Fixed
+- **ViaVersion / Multi-Version Handshake Compatibility & Plugin Load Order (`plugin.yml`, `PaperPortBridge`, `MjtPaperPlugin`)**:
+  - Switched `plugin.yml` from `load: STARTUP` to `load: POSTWORLD` with `softdepend: [ViaVersion, ViaBackwards, ViaRewind, ProtocolLib, Geyser-Spigot]` so protocol translation plugins finish hooking Netty before MJT Box inspects listener pipelines.
+  - Updated `PaperPortBridge` to peek incoming Netty `ByteBuf` bytes zero-copy and hand the original untouched packet directly to Paper/ViaVersion (`ctx.fireChannelRead(msg)`) before removing itself, plus added startup detection warning admins if `ViaVersion < 5.12` runs on Minecraft `26.3+`.
+  - Removed duplicate `[MJTBox]` prefix in Paper port-bridge log messages.
 
 ### Changed
 - **Full SSHD / SFTP / FTP Config Exposure in `config/service/` & SSH Port Forwarding Fix (`DaemonConfigs`, `ServiceConfigManager`, `EmbeddedSshSftpServer`, `EmbeddedFtpServer`, `ServiceManager`)**:
@@ -43,6 +93,12 @@ All notable changes to **MJT Box** are documented in this file.
   - Added `web_main=true` routing (auto-redirecting `/web_a/` via `302 Found` to `/web_a/sub_weba`) and `"listen_port": "auto"` resolution from `web_main`; removed redundant `group` and `group_member` fields (grouping is derived directly from service keys).
 - **Integration Tests (`ServiceIntegrationTest`)**: Added end-to-end coverage for service-name web routing (`web_home`, `web_about`, `vscode`), nested groups (`web_a`/`sub_weba`/`about`), duplicate keys, `#` comments, `Location:` header rewriting, `502` fault isolation, and `404` responses.
 
+### Fixed
+- **ViaVersion / Multi-Version Handshake Compatibility & Plugin Load Order (`plugin.yml`, `PaperPortBridge`, `MjtPaperPlugin`)**:
+  - Switched `plugin.yml` from `load: STARTUP` to `load: POSTWORLD` with `softdepend: [ViaVersion, ViaBackwards, ViaRewind, ProtocolLib, Geyser-Spigot]` so protocol translation plugins finish hooking Netty before MJT Box inspects listener pipelines.
+  - Updated `PaperPortBridge` to peek incoming Netty `ByteBuf` bytes zero-copy and hand the original untouched packet directly to Paper/ViaVersion (`ctx.fireChannelRead(msg)`) before removing itself, plus added startup detection warning admins if `ViaVersion < 5.12` runs on Minecraft `26.3+`.
+  - Removed duplicate `[MJTBox]` prefix in Paper port-bridge log messages.
+
 ### Changed
 - **URL Mapping & `HTTP 404 Not Found` / `502 Bad Gateway` Handling**:
   - Standardized HTTP URL formats as `http://<host>:<port>/<service_name>/<sub_web>[/<path>]` and flat `/<service_name>[/<path>]`.
@@ -63,6 +119,12 @@ All notable changes to **MJT Box** are documented in this file.
   - Added automatic migration from legacy layouts (`network-config.json`, `config/server.conf`, `config/service/*`).
 - **Isolated Runtime Directory (`.mjt-box/`)**: Consolidated runtime artifacts under `.mjt-box/` (`.mjt-box/proot/bin/proot`, `.mjt-box/roots/<distro>-fs`, `.mjt-box/profile`, `.mjt-box/proot-version`, `.mjt-box/proot-tmp`, `.mjt-box/restart-request`, `.mjt-box/jre/`) with automatic migration of legacy folders.
 - **Integration Test Suite (`ServiceIntegrationTest`)**: Verified config initialization/migration, concurrent SSH/SFTP/FTP sessions through `SmartMultiplexer`, arrow-key command history, `Ctrl+C`, and shell prompt formatting.
+
+### Fixed
+- **ViaVersion / Multi-Version Handshake Compatibility & Plugin Load Order (`plugin.yml`, `PaperPortBridge`, `MjtPaperPlugin`)**:
+  - Switched `plugin.yml` from `load: STARTUP` to `load: POSTWORLD` with `softdepend: [ViaVersion, ViaBackwards, ViaRewind, ProtocolLib, Geyser-Spigot]` so protocol translation plugins finish hooking Netty before MJT Box inspects listener pipelines.
+  - Updated `PaperPortBridge` to peek incoming Netty `ByteBuf` bytes zero-copy and hand the original untouched packet directly to Paper/ViaVersion (`ctx.fireChannelRead(msg)`) before removing itself, plus added startup detection warning admins if `ViaVersion < 5.12` runs on Minecraft `26.3+`.
+  - Removed duplicate `[MJTBox]` prefix in Paper port-bridge log messages.
 
 ### Changed
 - **Multi-tier SSH Terminal & PTY**:

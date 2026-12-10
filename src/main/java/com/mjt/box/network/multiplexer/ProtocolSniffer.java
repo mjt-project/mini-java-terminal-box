@@ -118,7 +118,7 @@ public class ProtocolSniffer {
         try {
             int offset = 0;
             VarIntResult lenRes = readVarInt(data, offset, length);
-            if (lenRes == null || lenRes.value < 5 || lenRes.value > 1024)
+            if (lenRes == null || lenRes.value < 5 || lenRes.value > 16384)
                 return null;
             offset = lenRes.newOffset;
             int totalFirstPacketEnd = offset + lenRes.value;
@@ -129,12 +129,12 @@ public class ProtocolSniffer {
             offset = idRes.newOffset;
 
             VarIntResult protoRes = readVarInt(data, offset, length);
-            if (protoRes == null)
+            if (protoRes == null || protoRes.value < 0)
                 return null;
             offset = protoRes.newOffset;
 
             VarIntResult addrLenRes = readVarInt(data, offset, length);
-            if (addrLenRes == null || addrLenRes.value < 1 || addrLenRes.value > 255)
+            if (addrLenRes == null || addrLenRes.value < 1 || addrLenRes.value > 8192)
                 return null;
             offset = addrLenRes.newOffset;
 
@@ -163,6 +163,49 @@ public class ProtocolSniffer {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /**
+     * Checks whether the buffer holds an incomplete Minecraft Java Handshake prefix
+     * (e.g. BungeeCord IP-forwarding or Forge FML payloads split across TCP chunks).
+     */
+    public static boolean isIncompleteMinecraftHandshake(byte[] data, int length) {
+        if (data == null || length <= 0 || length >= 16384) {
+            return false;
+        }
+        if ((data[0] & 0xFF) == 0xFE) {
+            return false;
+        }
+        VarIntResult lenRes = readVarInt(data, 0, length);
+        if (lenRes == null) {
+            return length < 3;
+        }
+        if (lenRes.value < 5 || lenRes.value > 16384) {
+            return false;
+        }
+        int expectedEnd = lenRes.newOffset + lenRes.value;
+        if (expectedEnd <= length) {
+            return false;
+        }
+        VarIntResult idRes = readVarInt(data, lenRes.newOffset, length);
+        if (idRes == null) {
+            return lenRes.newOffset >= length;
+        }
+        if (idRes.value != 0x00) {
+            return false;
+        }
+        VarIntResult protoRes = readVarInt(data, idRes.newOffset, length);
+        if (protoRes == null) {
+            return length - idRes.newOffset < 5;
+        }
+        if (protoRes.value < 0) {
+            return false;
+        }
+        VarIntResult addrLenRes = readVarInt(data, protoRes.newOffset, length);
+        if (addrLenRes == null) {
+            return length - protoRes.newOffset < 5;
+        }
+        return addrLenRes.value >= 1 && addrLenRes.value <= 8192;
     }
 
     // ==========================================

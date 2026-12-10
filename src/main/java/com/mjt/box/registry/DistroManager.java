@@ -113,11 +113,11 @@ public class DistroManager {
         } catch (Exception e) {
             // Nuốt lỗi nếu không đọc được file
         }
-        return "0.2.2"; // mjt-box fallback version
+        return "0.3.0"; // mjt-box fallback version
     }
 
     /**
-     * Truy xuất nhãn phát hành đầy đủ (vd: "release v0.2.2") từ app.properties.
+     * Truy xuất nhãn phát hành đầy đủ (vd: "beta v0.3.0") từ app.properties.
      */
     public static String getMjtBoxReleaseLabel() {
         try (java.io.InputStream is = DistroManager.class.getResourceAsStream("/app.properties")) {
@@ -130,11 +130,11 @@ public class DistroManager {
                 }
                 String ver = props.getProperty("version");
                 if (ver != null && !ver.trim().isEmpty()) {
-                    return "release v" + ver.trim();
+                    return "beta v" + ver.trim();
                 }
             }
         } catch (Exception ignored) {
         }
-        return "release v" + getMjtBoxVersion();
+        return "beta v" + getMjtBoxVersion();
     }
 }

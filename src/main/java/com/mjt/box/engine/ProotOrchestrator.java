@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import com.mjt.box.boot.HardwareProber;
+import com.mjt.box.cli.MjtCliEngine;
 import com.mjt.box.i18n.I18n;
 import com.mjt.box.boot.HardwareProber.HostProfile;
 import com.mjt.box.config.ConfigManager;
@@ -44,6 +45,17 @@ public class ProotOrchestrator {
     private static volatile String cachedGuestScriptFmt;
     private static volatile String cachedHostScriptExe;
     private static volatile String cachedHostScriptFmt;
+    private static volatile boolean ptraceBlockedOnHost;
+
+    public static boolean isPtraceBlockedOnHost() {
+        return ptraceBlockedOnHost;
+    }
+
+    public static void resetRuntimeStateForTests() {
+        ptraceBlockedOnHost = false;
+        cachedLaunchKey = null;
+        cachedLaunchConfig = null;
+    }
 
     private static final String PYTHON3_PTY_SCRIPT =
             "import errno,fcntl,os,pty,select,signal,struct,sys,termios\n"
@@ -194,12 +206,18 @@ public class ProotOrchestrator {
         String seccompCfg = ConfigManager.get("proot-seccomp", "auto");
         ProotLaunchContext ctx = prepareProotLaunchContext(prootExe, rootfsDir, resolvedRootfs, shellPath, profile, seccompCfg);
 
+        if (ptraceBlockedOnHost) {
+            runHostFallbackConsole(baseDir, profile, interactive, lineListener);
+            return;
+        }
+
         List<String> command = buildProotBaseCommand(
                 prootExe, resolvedRootfs, baseDir.getAbsolutePath(), ctx.launchConfig.bindPaths,
                 ctx.useLink2Symlink, ctx.useSysvIpc, ctx.useKillOnExit);
 
         StartupScriptManager.clearRestartMarker();
-        installRestartCommand(resolvedRootfs);
+        MjtCliEngine.installGuestCliScripts(resolvedRootfs);
+        MjtCliEngine.installHostBinScripts();
         appendShellEntryCommand(command, shellPath);
 
         ProcessBuilder pb = new ProcessBuilder(command);
@@ -270,6 +288,49 @@ public class ProotOrchestrator {
         }
 
         OutputLogger.info(I18n.t("engine.closed"));
+    }
+
+    private void runHostFallbackConsole(File baseDir, HostProfile profile,
+                                        boolean interactive, Consumer<String> lineListener) {
+        if (!interactive) {
+            OutputLogger.warning(I18n.t("engine.proot.host_fallback_plugin"));
+            return;
+        }
+        OutputLogger.warning(I18n.t("engine.proot.host_fallback_ready"));
+        MjtCliEngine.installHostBinScripts();
+        String hostHome = baseDir.getAbsolutePath();
+        String hostCliBinPath = new File(MjtPaths.getMjtDir(), "bin").getAbsolutePath();
+        String hostShell = new File("/bin/bash").canExecute() ? "/bin/bash" : "/bin/sh";
+
+        try {
+            ProcessBuilder pb = new ProcessBuilder(hostShell);
+            pb.directory(baseDir);
+            pb.inheritIO();
+            Map<String, String> env = pb.environment();
+            env.put("HOME", hostHome);
+            env.put("MJT_WORKSPACE", hostHome);
+            env.put("MJT_MODE", "standalone");
+            env.put("MJT_SESSION", "console");
+            env.put("TERM", "xterm-256color");
+            String existingPath = env.getOrDefault("PATH", "/usr/local/bin:/usr/bin:/bin");
+            if (!existingPath.contains(hostCliBinPath)) {
+                env.put("PATH", hostCliBinPath + File.pathSeparator + existingPath);
+            }
+            applySshPromptEnvironment(env, hostShell, true, "mjt", "mjt-host", "$");
+
+            Process started = pb.start();
+            synchronized (this) {
+                this.prootProcess = started;
+                this.processStdin = null;
+            }
+            started.waitFor();
+            synchronized (this) {
+                this.prootProcess = null;
+            }
+            OutputLogger.info(I18n.t("engine.proot.host_fallback_closed"));
+        } catch (Exception e) {
+            OutputLogger.error(I18n.t("app.fatal", e.getMessage()));
+        }
     }
 
     private static final class ProotLaunchContext {
@@ -585,6 +646,9 @@ public class ProotOrchestrator {
      * Trả về [rootfsDirName, shellPath] của PRoot hiện đang sẵn sàng trên host Linux, hoặc null nếu chưa cài.
      */
     public static String[] readHealthyActiveProfile() {
+        if (ptraceBlockedOnHost) {
+            return null;
+        }
         HostProfile profile = HardwareProber.probeHost();
         if (!profile.isLinuxKernel()) {
             return null;
@@ -687,6 +751,7 @@ public class ProotOrchestrator {
                     List<String> prootBaseCmd = buildProotBaseCommand(
                             prootExe, resolvedRootfs, baseDir.getAbsolutePath(), "/workspace",
                             ctx.launchConfig.bindPaths, ctx.useLink2Symlink, ctx.useSysvIpc, ctx.useKillOnExit);
+                    MjtCliEngine.installGuestCliScripts(resolvedRootfs);
 
                     if (execCommand != null && !execCommand.isEmpty()) {
                         prootBaseCmd.add(shellPath);
@@ -700,6 +765,7 @@ public class ProotOrchestrator {
                                 ctx.launchConfig.disableSeccomp, false);
                         pb.environment().put("HOME", "/workspace");
                         pb.environment().put("USER", safeUser);
+                        pb.environment().put("MJT_SESSION", "ssh");
                         applySafeSshEnv(pb.environment(), sshEnv, false);
                         return new SshProcessSpec(pb, false, "exec");
                     }
@@ -722,6 +788,7 @@ public class ProotOrchestrator {
                                     ctx.launchConfig.disableSeccomp, false);
                             pb.environment().put("HOME", "/workspace");
                             pb.environment().put("USER", safeUser);
+                            pb.environment().put("MJT_SESSION", "ssh");
                             applySshPromptEnvironment(pb.environment(), shellPath, false, safeUser, safeHost, resolvedSym);
                             applySafeSshEnv(pb.environment(), sshEnv, false);
                             return new SshProcessSpec(pb, true, "guest-python3");
@@ -758,6 +825,7 @@ public class ProotOrchestrator {
                             }
                             env.put("MJT_STRIP_LD_PRELOAD", "1");
                             env.put("USER", safeUser);
+                            env.put("MJT_SESSION", "ssh");
                             applySshPromptEnvironment(env, shellPath, false, safeUser, safeHost, resolvedSym);
                             applySafeSshEnv(env, sshEnv, false);
                             return new SshProcessSpec(pb, true, "host-python3");
@@ -775,6 +843,7 @@ public class ProotOrchestrator {
                                     ctx.launchConfig.disableSeccomp, false);
                             pb.environment().put("HOME", "/workspace");
                             pb.environment().put("USER", safeUser);
+                            pb.environment().put("MJT_SESSION", "ssh");
                             applySshPromptEnvironment(pb.environment(), shellPath, false, safeUser, safeHost, resolvedSym);
                             applySafeSshEnv(pb.environment(), sshEnv, false);
                             return new SshProcessSpec(pb, true, "guest-script");
@@ -792,6 +861,7 @@ public class ProotOrchestrator {
                             targetProot.add("-u");
                             targetProot.add("LD_PRELOAD");
                             targetProot.add("HOME=/workspace");
+                            targetProot.add("MJT_SESSION=ssh");
                             if (prootEnv.containsKey("PATH")) {
                                 targetProot.add("PATH=" + prootEnv.remove("PATH"));
                             }
@@ -809,6 +879,7 @@ public class ProotOrchestrator {
                             pb.directory(baseDir);
                             pb.environment().putAll(prootEnv);
                             pb.environment().put("USER", safeUser);
+                            pb.environment().put("MJT_SESSION", "ssh");
                             applySshPromptEnvironment(pb.environment(), shellPath, false, safeUser, safeHost, resolvedSym);
                             applySafeSshEnv(pb.environment(), sshEnv, false);
                             return new SshProcessSpec(pb, true, "host-script");
@@ -833,6 +904,7 @@ public class ProotOrchestrator {
                             ctx.launchConfig.disableSeccomp, false);
                     pb.environment().put("HOME", "/workspace");
                     pb.environment().put("USER", safeUser);
+                    pb.environment().put("MJT_SESSION", "ssh");
                     applySshPromptEnvironment(pb.environment(), shellPath, false, safeUser, safeHost, resolvedSym);
                     applySafeSshEnv(pb.environment(), sshEnv, false);
                     return new SshProcessSpec(pb, false, "pipe");
@@ -869,12 +941,15 @@ public class ProotOrchestrator {
         String hostShell = new File("/bin/bash").canExecute() ? "/bin/bash" : "/bin/sh";
         String resolvedSym = resolvePromptSymbol(promptSymbol, hostShell, profile);
         String hostHome = baseDir.getAbsolutePath();
+        MjtCliEngine.installHostBinScripts();
+        String hostCliBinPath = new File(MjtPaths.getMjtDir(), "bin").getAbsolutePath();
         if (execCommand != null && !execCommand.isEmpty()) {
             hostCmd.add(hostShell);
             hostCmd.add("-c");
             hostCmd.add(execCommand);
             ProcessBuilder pb = new ProcessBuilder(hostCmd);
             pb.directory(baseDir);
+            configureHostCliEnvironment(pb.environment(), hostHome, hostCliBinPath, false);
             pb.environment().put("HOME", hostHome);
             pb.environment().put("USER", safeUser);
             pb.environment().put("TERM", "xterm-256color");
@@ -892,6 +967,7 @@ public class ProotOrchestrator {
                 hostCmd.add("-i");
                 ProcessBuilder pb = new ProcessBuilder(hostCmd);
                 pb.directory(baseDir);
+                configureHostCliEnvironment(pb.environment(), hostHome, hostCliBinPath, true);
                 pb.environment().put("MJT_GUEST_HOME", hostHome);
                 pb.environment().put("USER", safeUser);
                 pb.environment().put("TERM", "xterm-256color");
@@ -904,6 +980,7 @@ public class ProotOrchestrator {
                 appendScriptPtyArgs(hostCmd, hostScript[0], hostScript[1], Arrays.asList(hostShell, "-i"));
                 ProcessBuilder pb = new ProcessBuilder(hostCmd);
                 pb.directory(baseDir);
+                configureHostCliEnvironment(pb.environment(), hostHome, hostCliBinPath, false);
                 pb.environment().put("HOME", hostHome);
                 pb.environment().put("USER", safeUser);
                 pb.environment().put("TERM", "xterm-256color");
@@ -919,12 +996,26 @@ public class ProotOrchestrator {
                 + "; else exec " + hostShell + "; fi");
         ProcessBuilder pb = new ProcessBuilder(hostCmd);
         pb.directory(baseDir);
+        configureHostCliEnvironment(pb.environment(), hostHome, hostCliBinPath, false);
         pb.environment().put("HOME", hostHome);
         pb.environment().put("USER", safeUser);
         pb.environment().put("TERM", "xterm-256color");
         applySshPromptEnvironment(pb.environment(), hostShell, true, safeUser, safeHost, resolvedSym);
         applySafeSshEnv(pb.environment(), sshEnv, true);
         return new SshProcessSpec(pb, false, "pipe");
+    }
+
+    private static void configureHostCliEnvironment(Map<String, String> env, String hostHome,
+                                                    String cliBinDir, boolean pythonPtyWrapper) {
+        env.put("MJT_WORKSPACE", hostHome);
+        env.put("MJT_SESSION", "ssh");
+        String existingPath = env.getOrDefault("PATH", "/usr/local/bin:/usr/bin:/bin");
+        String updatedPath = existingPath.contains(cliBinDir) ? existingPath : (cliBinDir + File.pathSeparator + existingPath);
+        if (pythonPtyWrapper) {
+            env.put("MJT_GUEST_PATH", updatedPath);
+        } else {
+            env.put("PATH", updatedPath);
+        }
     }
 
     public static String sanitizePromptToken(String value, String fallback) {
@@ -1068,13 +1159,16 @@ public class ProotOrchestrator {
             }
         }
 
+        ptraceBlockedOnHost = false;
         StringBuilder lastFailure = new StringBuilder();
+        int ptraceFailures = 0;
         for (int i = 0; i < candidates.size(); i++) {
             LaunchConfig candidate = candidates.get(i);
             String probeError = runProotSmokeTest(prootExe, resolvedRootfs, shellPath, profile,
                     isTermuxNativeProot, prootTmpDir, l2sDir,
                     useLink2Symlink, useSysvIpc, useKillOnExit, candidate);
             if (probeError == null) {
+                ptraceBlockedOnHost = false;
                 if (i > 0) {
                     OutputLogger.info(I18n.t("engine.seccomp.selected",
                             !candidate.disableSeccomp ? "ON" : "OFF",
@@ -1086,13 +1180,82 @@ public class ProotOrchestrator {
             if (lastFailure.length() == 0) {
                 lastFailure.append(probeError);
             }
+            if (isPtraceDeniedError(probeError)) {
+                ptraceFailures++;
+                // After testing seccomp disabled vs enabled on full binds and both fail ptrace(TRACEME), skip redundant bind retries
+                if (ptraceFailures >= (explicitSeccomp ? 1 : 2)) {
+                    break;
+                }
+            }
         }
 
-        OutputLogger.warning(I18n.t("engine.proot.probe_fail", lastFailure.toString().trim()));
+        // One extra sanity probe without --kill-on-exit / --link2symlink in case container blocks PR_SET_PDEATHSIG
+        if (lastFailure.length() > 0 && (useKillOnExit || useLink2Symlink || useSysvIpc)) {
+            LaunchConfig stripped = new LaunchConfig(minimalBinds, true);
+            if (runProotSmokeTest(prootExe, resolvedRootfs, shellPath, profile,
+                    isTermuxNativeProot, prootTmpDir, l2sDir,
+                    false, false, false, stripped) == null) {
+                ptraceBlockedOnHost = false;
+                return stripped;
+            }
+        }
+
+        String summaryErr = lastFailure.toString().trim();
+        if (isPtraceDeniedError(summaryErr)) {
+            ptraceBlockedOnHost = true;
+            String kernelDiag = readKernelPtraceDiagnostics();
+            OutputLogger.warning(I18n.t("engine.proot.ptrace_blocked", kernelDiag));
+            return candidates.get(0);
+        }
+
+        OutputLogger.warning(I18n.t("engine.proot.probe_fail", summaryErr));
         if (profile.isBaseDirNoExec()) {
             OutputLogger.warning(I18n.t("engine.proot.termux_hint"));
         }
         return candidates.get(0);
+    }
+
+    public static boolean isPtraceDeniedError(String errorText) {
+        if (errorText == null || errorText.isEmpty()) {
+            return false;
+        }
+        String lower = errorText.toLowerCase(Locale.ROOT);
+        return lower.contains("ptrace(") && lower.contains("operation not permitted");
+    }
+
+    public static String parseKernelPtraceDiagnostics(String procSelfStatus, String yamaScope) {
+        List<String> tags = new ArrayList<>();
+        if (procSelfStatus != null && !procSelfStatus.isEmpty()) {
+            for (String line : procSelfStatus.split("\r?\n")) {
+                if (line.startsWith("Seccomp:") || line.startsWith("NoNewPrivs:") || line.startsWith("CapEff:")) {
+                    tags.add(line.trim().replaceFirst(":\\s*", "="));
+                }
+            }
+        }
+        if (yamaScope != null && !yamaScope.trim().isEmpty()) {
+            tags.add("yama_ptrace_scope=" + yamaScope.trim());
+        }
+        return tags.isEmpty() ? "Seccomp/SYS_PTRACE restricted" : String.join(", ", tags);
+    }
+
+    private static String readKernelPtraceDiagnostics() {
+        String status = "";
+        String yama = "";
+        try {
+            Path sp = Paths.get("/proc/self/status");
+            if (Files.isReadable(sp)) {
+                status = Files.readString(sp, StandardCharsets.UTF_8);
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            Path yp = Paths.get("/proc/sys/kernel/yama/ptrace_scope");
+            if (Files.isReadable(yp)) {
+                yama = Files.readString(yp, StandardCharsets.UTF_8);
+            }
+        } catch (Exception ignored) {
+        }
+        return parseKernelPtraceDiagnostics(status, yama);
     }
 
     private static String runProotSmokeTest(File prootExe, File resolvedRootfs, String shellPath,
@@ -1382,6 +1545,8 @@ public class ProotOrchestrator {
         env.put("TERM", "xterm-256color");
         env.put("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
         env.put("MJT_MODE", interactive ? "standalone" : "plugin");
+        env.put("MJT_SESSION", interactive ? "console" : "plugin");
+        env.put("MJT_WORKSPACE", "/workspace");
 
         if (rootfsDir.contains("alpine")) {
             StringBuilder ldEnv = new StringBuilder(
@@ -1511,32 +1676,6 @@ public class ProotOrchestrator {
             } catch (IllegalStateException ignored) {
             }
             this.shutdownHook = null;
-        }
-    }
-
-    private void installRestartCommand(File resolvedRootfs) {
-        if (resolvedRootfs == null || !resolvedRootfs.exists()) {
-            return;
-        }
-        try {
-            File binDir = new File(resolvedRootfs, "usr/local/bin");
-            if (!binDir.exists()) {
-                binDir.mkdirs();
-            }
-            File restartBin = new File(binDir, "mjt-restart");
-            String script = "#!/bin/sh\n"
-                    + "mkdir -p /workspace/" + MjtPaths.MJT_DIR + "\n"
-                    + "touch /workspace/" + StartupScriptManager.RESTART_MARKER_FILE + "\n"
-                    + "if [ \"$MJT_MODE\" = \"plugin\" ]; then\n"
-                    + "    echo \"[MJT-RESTART-PENDING] Da ghi nhan yeu cau khoi dong lai. Dung /mjt confirm (Co) hoac /mjt cancel (Khong).\"\n"
-                    + "    exit 0\n"
-                    + "fi\n"
-                    + "echo \"[MJT] Da ghi nhan yeu cau khoi dong lai. Chuyen sang hop thoai xac nhan...\"\n"
-                    + "kill -TERM \"$PPID\" 2>/dev/null || true\n"
-                    + "exit 0\n";
-            Files.writeString(restartBin.toPath(), script, StandardCharsets.UTF_8);
-            restartBin.setExecutable(true, false);
-        } catch (IOException ignored) {
         }
     }
 }

@@ -1,16 +1,17 @@
 name: MJTBox
 version: ${project.version}
 main: com.mjt.box.paper.MjtPaperPlugin
-api-version: '1.19'
-load: STARTUP
-author: MJT
-description: MJT Box - Virtual Network Manager & Rootless Linux Sandbox
+api-version: '1.14'
+load: POSTWORLD
+softdepend: [ViaVersion, ViaBackwards, ViaRewind, ProtocolLib, Geyser-Spigot]
+author: MJTBox
+description: MJTBox - Virtual Network Manager, Port-25565 Bridge & Rootless Linux Sandbox
 commands:
-  mjt:
-    description: Manage MJT Box (Virtual Network and Linux PRoot) in Paper/Spigot
-    usage: /mjt <status|reload|lang|setup|boot|restart|confirm|cancel|exec|log|stop-os>
-    permission: mjt.admin
+  mjtbox:
+    description: Manage MJTBox (Virtual Network, Port-25565 Bridge and Linux Sandbox) in Paper/Spigot
+    usage: /mjtbox <status|reload|lang|access|setup|boot|restart|confirm|cancel|exec|log|stop-os|setting|proot|version|help>
+    permission: mjtbox.admin
 permissions:
-  mjt.admin:
-    description: MJT Box administration permission
+  mjtbox.admin:
+    description: MJTBox administration permission
     default: op

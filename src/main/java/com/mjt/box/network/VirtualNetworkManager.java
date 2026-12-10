@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /**
  * Bộ quản lý mạng ảo MJT (MJT Virtual Network Manager).
@@ -30,6 +31,7 @@ public class VirtualNetworkManager {
 
     private NetworkConfig config;
     private final ServiceManager serviceManager;
+    private volatile Consumer<NetworkConfig> configTransformer;
     private MiniAiEngine miniAi;
     private SmartMultiplexer smartMultiplexer;
     private final List<TcpForwarder> tcpForwarders = new ArrayList<>();
@@ -49,8 +51,16 @@ public class VirtualNetworkManager {
         this.serviceManager = serviceManager;
     }
 
+    public void setConfigTransformer(Consumer<NetworkConfig> configTransformer) {
+        this.configTransformer = configTransformer;
+    }
+
     public void start() {
         syncShellServices(this.config);
+        Consumer<NetworkConfig> transformer = this.configTransformer;
+        if (transformer != null) {
+            transformer.accept(this.config);
+        }
 
         if (!config.isEnabled()) {
             OutputLogger.info(I18n.t("net.disabled", NetworkConfig.CONFIG_FILE));
@@ -226,13 +236,15 @@ public class VirtualNetworkManager {
             long lastModified = configFile.lastModified();
             long lastSize = configFile.length();
             String lastServiceFp = ServiceConfigManager.computeFingerprint();
+            String lastGeneralFp = com.mjt.box.config.ConfigManager.computeFingerprint();
 
             OutputLogger.info(I18n.t("net.hotreload.watching",
-                NetworkConfig.CONFIG_FILE, ServiceConfigManager.SERVICE_CONFIG_FILE));
+                NetworkConfig.CONFIG_FILE, ServiceConfigManager.SERVICE_DIR + "/"));
 
             while (hotReloadRunning) {
                 try {
-                    Thread.sleep(3000);
+                    int intervalSec = com.mjt.box.config.ConfigManager.getHotReloadIntervalSeconds();
+                    Thread.sleep(Math.max(1, intervalSec) * 1000L);
                 } catch (InterruptedException e) {
                     break;
                 }
@@ -240,14 +252,17 @@ public class VirtualNetworkManager {
                 long currentModified = configFile.lastModified();
                 long currentSize = configFile.length();
                 String currentServiceFp = ServiceConfigManager.computeFingerprint();
+                String currentGeneralFp = com.mjt.box.config.ConfigManager.computeFingerprint();
 
                 boolean netChanged = (currentModified != lastModified || currentSize != lastSize);
                 boolean svcChanged = !currentServiceFp.equals(lastServiceFp);
+                boolean genChanged = !currentGeneralFp.equals(lastGeneralFp);
 
-                if (netChanged || svcChanged) {
+                if (netChanged || svcChanged || genChanged) {
                     lastModified = currentModified;
                     lastSize = currentSize;
                     lastServiceFp = currentServiceFp;
+                    lastGeneralFp = currentGeneralFp;
 
                     try {
                         Thread.sleep(500);
@@ -255,10 +270,21 @@ public class VirtualNetworkManager {
                         break;
                     }
 
+                    if (genChanged) {
+                        com.mjt.box.config.ConfigManager.reloadSilent();
+                        String updatedLang = I18n.normalizeLocale(
+                                com.mjt.box.config.ConfigManager.get("language", ""));
+                        if (updatedLang != null && !updatedLang.equals(I18n.getCurrentLocale())) {
+                            I18n.setLocale(updatedLang);
+                            I18n.ensureLangFiles();
+                        }
+                    }
                     if (svcChanged && serviceManager != null) {
                         serviceManager.reloadIfChanged();
                     }
-                    reloadConfig();
+                    if (netChanged || svcChanged) {
+                        reloadConfig();
+                    }
                 }
             }
         }, "MJT-HotReload");
@@ -267,10 +293,28 @@ public class VirtualNetworkManager {
         hotReloadThread.start();
     }
 
+    public synchronized void reloadAllNow() {
+        com.mjt.box.config.ConfigManager.reloadSilent();
+        String updatedLang = I18n.normalizeLocale(
+                com.mjt.box.config.ConfigManager.get("language", ""));
+        if (updatedLang != null) {
+            I18n.setLocale(updatedLang);
+            I18n.ensureLangFiles();
+        }
+        if (serviceManager != null) {
+            serviceManager.reloadIfChanged();
+        }
+        reloadConfig();
+    }
+
     private void reloadConfig() {
         try {
             NetworkConfig newConfig = NetworkConfig.load();
             syncShellServices(newConfig);
+            Consumer<NetworkConfig> transformer = this.configTransformer;
+            if (transformer != null) {
+                transformer.accept(newConfig);
+            }
 
             if (miniAi != null) {
                 miniAi.updateConfig(

@@ -1,10 +1,10 @@
 # Project Structure
 
-This document describes the Java source layout and core components of **MJT Box (`release v0.2.2`)**.
+This document describes the Java source layout and core components of **MJT Box (`beta v0.3.0`)**.
 
 ```text
 mjt-box/
-├── pom.xml                                  # Maven build & Shade plugin config (outputs target/mjt-box-release-<version>.jar)
+├── pom.xml                                  # Maven build & Shade plugin config (outputs target/mjt-box-beta-<version>.jar)
 ├── start.sh                                 # Linux Standalone launcher (auto-checks/installs Portable JRE under .mjt-box/jre/)
 ├── README.md                                # Primary documentation and usage guide
 ├── CHANGELOG.md                             # Version release history
@@ -19,7 +19,7 @@ mjt-box/
     │   │   ├── lang/                        # Built-in bilingual language packs bundled inside JAR (UTF-8)
     │   │   │   ├── en.properties            # Default English translation bundle
     │   │   │   └── vi.properties            # Default Vietnamese translation bundle
-    │   │   └── plugin.yml                   # Bukkit/Spigot/Paper/Purpur plugin descriptor & /mjt command registration
+    │   │   └── plugin.yml                   # Bukkit/Spigot/Paper/Purpur plugin descriptor & /mjtbox command registration
     │   └── java/
     │       ├── org/bukkit/                  # Clean-room compile-only Bukkit/Paper API stubs (excluded from shaded JAR)
     │       │   ├── Server.java
@@ -28,27 +28,33 @@ mjt-box/
     │       └── com/mjt/box/
     │           ├── ServerMain.java          # Standalone entrypoint, PRoot lifecycle & service/network orchestration
     │           ├── paper/
-    │           │   └── MjtPaperPlugin.java  # Minecraft Plugin entrypoint, /mjt command handler & server-port clash avoidance
+    │           │   ├── MjtPaperPlugin.java  # Minecraft Plugin entrypoint, /mjtbox command handler & virtual network bridge
+    │           │   └── PaperPortBridge.java # Netty Port-25565 pipeline bridge forwarding non-Minecraft traffic to SmartPlex
     │           ├── boot/
     │           │   └── HardwareProber.java  # Host OS detection, CPU arch probing, Termux/Docker/WSL & ELF execution checks
+    │           ├── cli/
+    │           │   └── MjtCliEngine.java    # Standardized mjtbox CLI & .mjt-box/cli IPC bridge for startup & PRoot
     │           ├── i18n/
     │           │   └── I18n.java            # Localization engine (EN/VI), loads JAR defaults & config/lang/ overrides
     │           ├── config/
-    │           │   ├── ConfigManager.java   # Manages mjt.conf
+    │           │   ├── ConfigManager.java   # Manages config/general.conf (ask-once language, CLI, UI) & mjt.conf migration
+    │           │   ├── MinecraftPlayerAccessManager.java # Manages config/minecraft-player-access.json (player/UUID/IP whitelist)
+    │           │   ├── ProotConfigManager.java # Manages config/proot-config.conf (version, channel, source, custom URL, runtime)
     │           │   ├── MjtPaths.java        # Resolves workspace root, .mjt-box/, .mjt-box/roots/ & legacy migrations
     │           │   └── StartupScriptManager.java # Manages startup-commands.sh & restart flags inside .mjt-box/
     │           ├── registry/
     │           │   ├── DistroManager.java   # Loads distro-registry.json & filters compatible distros by CPU arch
     │           │   └── DistroManifest.java  # Linux distribution metadata model
     │           ├── provision/
-    │           │   └── DistroProvisioner.java # Installs PRoot (.mjt-box/proot/bin/proot), downloads & extracts rootfs
+    │           │   ├── DistroProvisioner.java # Installs PRoot (.mjt-box/proot/bin/proot), downloads & extracts rootfs
+    │           │   └── ProotReleaseResolver.java # Checks PRoot latest releases, channels & GitHub-priority downloads
     │           ├── engine/
     │           │   └── ProotOrchestrator.java # Boots PRoot, manages interactive SSH sessions, PTY tiers & shell prompt
     │           ├── service/
     │           │   ├── ServiceType.java     # SSH, SFTP, FTP identifiers with default & fallback ports
     │           │   ├── ServiceConfig.java   # Service configuration model & SSH prompt hostname settings
     │           │   ├── DaemonConfigs.java   # Models for account.conf, sshd.conf, sftp.conf, and ftp.conf
-    │           │   ├── ServiceConfigManager.java # Manages config/service.conf & config/service/{account,sshd,sftp,ftp}.conf
+    │           │   ├── ServiceConfigManager.java # Manages config/service/{account,sshd,sftp,ftp}.conf & legacy cleanup
     │           │   ├── EmbeddedSshSftpServer.java # Built-in SSH + SFTP server (Apache MINA SSHD), Ctrl+C & PTY handling
     │           │   ├── EmbeddedFtpServer.java # Built-in FTP server (Apache FtpServer)
     │           │   └── ServiceManager.java  # Coordinates SSH/SFTP/FTP lifecycle, Hot-Reload & SmartPlex endpoint export

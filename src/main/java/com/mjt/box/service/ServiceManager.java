@@ -21,10 +21,10 @@ import java.util.Set;
 
 /**
  * Bộ điều phối vòng đời cho các dịch vụ tích hợp (SSH, SFTP, FTP).
- * - Đọc cấu hình từ config/service.conf
- * - Tự động khởi chạy các dịch vụ có *-enable=true khi MJT Box khởi động
- * - Xuất danh sách ServiceEndpoint cho SmartMultiplexer khi smart-multiplexer-route=true
- * - Hỗ trợ Hot-Reload khi config/service.conf thay đổi
+ * - Đọc cấu hình từ thư mục config/service/ (account.conf, sshd.conf, sftp.conf, ftp.conf)
+ * - Tự động khởi chạy các dịch vụ có ssh/sftp/ftp=true khi MJT Box khởi động
+ * - Xuất danh sách ServiceEndpoint cho SmartMultiplexer khi SmartMultiplexerRoute=true
+ * - Hỗ trợ Hot-Reload khi các tệp trong config/service/ thay đổi
  */
 public class ServiceManager {
 
@@ -72,7 +72,7 @@ public class ServiceManager {
             return;
         }
 
-        OutputLogger.section(I18n.t("service.section.title"), ServiceConfigManager.SERVICE_CONFIG_FILE);
+        OutputLogger.section(I18n.t("service.section.title"), ServiceConfigManager.SERVICE_DIR + "/");
 
         Set<Integer> usedPorts = new HashSet<>();
         String hostKeyRel = !sshdCfg.getHostKeyFile().isEmpty() ? sshdCfg.getHostKeyFile() : HOST_KEY_RELATIVE_PATH;

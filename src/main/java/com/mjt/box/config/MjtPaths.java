@@ -18,6 +18,15 @@ public class MjtPaths {
     private static final String LEGACY_PROFILE_FILE = ".mjt-profile";
 
     private static volatile File baseDir = new File(".");
+    private static volatile boolean pluginMode = false;
+
+    public static void setPluginMode(boolean active) {
+        pluginMode = active;
+    }
+
+    public static boolean isPluginMode() {
+        return pluginMode;
+    }
 
     public static void init(File dir) {
         if (dir != null) {

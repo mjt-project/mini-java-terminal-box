@@ -40,6 +40,7 @@ public class NetworkConfig {
 
     // ===== SMART MULTIPLEXER =====
     private boolean smartMultiplexerEnabled;
+    private boolean sharePaperPort;
     private int smartMultiplexerPort;
     private String publicHost;
     private int publicPort;
@@ -75,6 +76,7 @@ public class NetworkConfig {
         this.autoReload = true;
 
         this.smartMultiplexerEnabled = true;
+        this.sharePaperPort = true;
         this.smartMultiplexerPort = 25565;
         this.publicHost = "auto";
         this.publicPort = -1;
@@ -179,6 +181,7 @@ public class NetworkConfig {
         Map<String, Object> muxMap = getMap(root, "smart_multiplexer");
         if (muxMap != null) {
             config.smartMultiplexerEnabled = getBool(muxMap, "enabled", config.smartMultiplexerEnabled);
+            config.sharePaperPort = getBool(muxMap, "share_paper_port", config.sharePaperPort);
             config.smartMultiplexerPort = getPort(muxMap, "listen_port", config.smartMultiplexerPort);
             config.publicHost = getStr(muxMap, "public_host", config.publicHost);
             config.publicPort = isAutoValue(muxMap.get("public_port")) ? -1 : getPort(muxMap, "public_port", -1);
@@ -196,7 +199,7 @@ public class NetworkConfig {
                     "legacy-other", config.tcpOtherServices);
         }
 
-        // ===== 2. Mục 'service' đã được tách sang config/service.conf =====
+        // ===== 2. Mục 'service' đã được tách sang config/service/ =====
         if (root.containsKey("service")) {
             OutputLogger.info(I18n.t("netcfg.service_moved", CONFIG_FILE));
         }
@@ -294,7 +297,8 @@ public class NetworkConfig {
                 parseWebLeaf(key, "", valMap, defaultTransport, true, primaryWeb, crossWeb);
             } else {
                 // Bất kỳ dịch vụ phi-web nào khác trong tcp / udp (minecraft_pc, minecraft_pe, custom...)
-                if (!getBool(valMap, "enabled", true)) continue;
+                boolean defaultEnabled = !(MjtPaths.isPluginMode() && isMinecraftEndpointKey(key));
+                if (!getBool(valMap, "enabled", defaultEnabled)) continue;
                 String rawType = getStr(valMap, "type", defaultTransport).trim().toLowerCase(Locale.ROOT);
                 boolean portAuto = isAutoValue(valMap.get("listen_port"));
                 int port = portAuto ? -1 : getPort(valMap, "listen_port", -1);
@@ -471,11 +475,18 @@ public class NetworkConfig {
         }
     }
 
+    private static boolean isMinecraftEndpointKey(String key) {
+        if (key == null) return false;
+        String lower = key.trim().toLowerCase(Locale.ROOT);
+        return lower.startsWith("minecraft") || lower.contains("nethernet");
+    }
+
     // ==========================================
     // TẠO CẤU HÌNH MẪU CHUẨN JSON
     // ==========================================
 
     public static void createDefaultConfig() {
+        boolean defaultMcEnabled = !MjtPaths.isPluginMode();
         String defaultJson = "{\n" +
                 "  \"enabled\": true,\n" +
                 "  \"bind_address\": \"0.0.0.0\",\n" +
@@ -483,6 +494,7 @@ public class NetworkConfig {
                 "\n" +
                 "  \"smart_multiplexer\": {\n" +
                 "    \"enabled\": true,\n" +
+                "    \"share_paper_port\": true,\n" +
                 "    \"listen_port\": 25565,\n" +
                 "    \"public_host\": \"auto\",\n" +
                 "    \"public_port\": \"auto\",\n" +
@@ -525,13 +537,13 @@ public class NetworkConfig {
                 "      \"path\": \"/\"\n" +
                 "    },\n" +
                 "    \"minecraft_pc\": {\n" +
-                "      \"enabled\": true,\n" +
+                "      \"enabled\": " + defaultMcEnabled + ",\n" +
                 "      \"type\": \"tcp\",\n" +
                 "      \"ip\": \"127.0.0.1\",\n" +
                 "      \"listen_port\": 25566\n" +
                 "    },\n" +
                 "    \"minecraft_pe\": {\n" +
-                "      \"enabled\": true,\n" +
+                "      \"enabled\": " + defaultMcEnabled + ",\n" +
                 "      \"type\": \"tcp\",\n" +
                 "      \"ip\": \"127.0.0.1\",\n" +
                 "      \"listen_port\": 19132\n" +
@@ -541,7 +553,7 @@ public class NetworkConfig {
                 "  \"udp\": {\n" +
                 "    \"web_port\": {},\n" +
                 "    \"minecraft_pe\": {\n" +
-                "      \"enabled\": true,\n" +
+                "      \"enabled\": " + defaultMcEnabled + ",\n" +
                 "      \"type\": \"udp\",\n" +
                 "      \"ip\": \"127.0.0.1\",\n" +
                 "      \"listen_port\": 19132\n" +
@@ -693,13 +705,17 @@ public class NetworkConfig {
 
     public boolean isEnabled() { return enabled; }
     public String getBindAddress() { return bindAddress; }
+    public void setBindAddress(String bindAddress) { this.bindAddress = bindAddress; }
     public boolean isAutoReload() { return autoReload; }
 
     public boolean isSmartMultiplexerEnabled() { return smartMultiplexerEnabled; }
+    public boolean isSharePaperPort() { return sharePaperPort; }
+    public void setSharePaperPort(boolean sharePaperPort) { this.sharePaperPort = sharePaperPort; }
     public int getSmartMultiplexerPort() { return smartMultiplexerPort; }
     public void setSmartMultiplexerPort(int smartMultiplexerPort) { this.smartMultiplexerPort = smartMultiplexerPort; }
     public String getPublicHost() { return publicHost; }
     public int getPublicPort() { return publicPort; }
+    public void setPublicPort(int publicPort) { this.publicPort = publicPort; }
     public int getSshCheckTimeoutMs() { return sshCheckTimeoutMs; }
     public int getWebCheckTimeoutMs() { return webCheckTimeoutMs; }
 
