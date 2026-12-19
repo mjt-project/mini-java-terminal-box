@@ -118,7 +118,8 @@ public class DistroProvisioner {
     }
 
     /**
-     * Checks whether any Linux rootfs profile or rootfs directory already exists under {@code .mjt-box/}.
+     * Checks whether any Linux rootfs profile or rootfs directory already exists
+     * under {@code .mjt-box/}.
      */
     public static boolean hasInstalledRootfs() {
         File profile = MjtPaths.resolveProfileFile();
@@ -129,7 +130,8 @@ public class DistroProvisioner {
     }
 
     /**
-     * Returns a short human-readable summary of currently installed rootfs entries (or empty string if none).
+     * Returns a short human-readable summary of currently installed rootfs entries
+     * (or empty string if none).
      */
     public static String describeInstalledRootfs() {
         List<String> items = new ArrayList<>();
@@ -172,8 +174,10 @@ public class DistroProvisioner {
     }
 
     /**
-     * Deletes ONLY PRoot binaries/markers and rootfs directories inside {@code .mjt-box/} for clean reinstall.
-     * Preserves {@code config/}, {@code startup-commands.sh}, {@code .mjt-box/bin/}, {@code .mjt-box/cli/},
+     * Deletes ONLY PRoot binaries/markers and rootfs directories inside
+     * {@code .mjt-box/} for clean reinstall.
+     * Preserves {@code config/}, {@code startup-commands.sh},
+     * {@code .mjt-box/bin/}, {@code .mjt-box/cli/},
      * {@code .mjt-box/jre/}, and user workspace files.
      */
     public static void wipeProotAndRootfs() {
@@ -225,7 +229,8 @@ public class DistroProvisioner {
     }
 
     /**
-     * Xác định thư mục an toàn cho file thực thi và PROOT_TMP_DIR (né phân vùng 'noexec' như /sdcard trên Android).
+     * Xác định thư mục an toàn cho file thực thi và PROOT_TMP_DIR (né phân vùng
+     * 'noexec' như /sdcard trên Android).
      */
     public static File resolveRuntimeExecDir() {
         HostProfile profile = HardwareProber.probeHost();
@@ -260,7 +265,8 @@ public class DistroProvisioner {
     }
 
     /**
-     * Giải quyết đường dẫn tương đối bên trong thư mục .mjt-box của runtime (né lồng .mjt-box/.mjt-box trên Termux HOME).
+     * Giải quyết đường dẫn tương đối bên trong thư mục .mjt-box của runtime (né
+     * lồng .mjt-box/.mjt-box trên Termux HOME).
      */
     private static File resolveInRuntimeMjtDir(String subPath) {
         File execDir = resolveRuntimeExecDir();
@@ -274,7 +280,8 @@ public class DistroProvisioner {
     }
 
     /**
-     * Đường dẫn nhị phân PRoot chuẩn tại .mjt-box/proot/bin/proot (tự động di chuyển bản cũ ngoài gốc nếu có).
+     * Đường dẫn nhị phân PRoot chuẩn tại .mjt-box/proot/bin/proot (tự động di
+     * chuyển bản cũ ngoài gốc nếu có).
      */
     private static File resolveLocalProotBinary() {
         File canonical = resolveInRuntimeMjtDir("proot/bin/proot");
@@ -302,7 +309,8 @@ public class DistroProvisioner {
     }
 
     /**
-     * Tạo/trả về thư mục PROOT_TMP_DIR khả ghi nằm trên phân vùng có quyền thực thi.
+     * Tạo/trả về thư mục PROOT_TMP_DIR khả ghi nằm trên phân vùng có quyền thực
+     * thi.
      */
     public static File resolveProotTmpDir() {
         HostProfile profile = HardwareProber.probeHost();
@@ -330,14 +338,16 @@ public class DistroProvisioner {
     }
 
     /**
-     * Kiểm tra và cung cấp binary PRoot tương thích với kiến trúc CPU + môi trường (Termux / Docker / Linux thuần).
+     * Kiểm tra và cung cấp binary PRoot tương thích với kiến trúc CPU + môi trường
+     * (Termux / Docker / Linux thuần).
      */
     public static void ensureCompatibleProot() throws Exception {
         resolveProotExecutable(true);
     }
 
     /**
-     * Phiên bản không làm gián đoạn khởi động nếu đã có proot cũ mà máy đang mất mạng.
+     * Phiên bản không làm gián đoạn khởi động nếu đã có proot cũ mà máy đang mất
+     * mạng.
      */
     public static void ensureCompatibleProotIfPresent() {
         HostProfile profile = HardwareProber.probeHost();
@@ -357,7 +367,8 @@ public class DistroProvisioner {
     }
 
     /**
-     * Queries upstream PRoot repository according to {@code config/proot-config.conf}
+     * Queries upstream PRoot repository according to
+     * {@code config/proot-config.conf}
      * and compares against the currently installed binary.
      */
     public static ProotCheckResult checkLatestProotVersion() {
@@ -379,7 +390,8 @@ public class DistroProvisioner {
     }
 
     /**
-     * Installs or upgrades the local PRoot binary according to {@code config/proot-config.conf}.
+     * Installs or upgrades the local PRoot binary according to
+     * {@code config/proot-config.conf}.
      */
     private static volatile long lastStartupCheckTimeMs = 0L;
     private static volatile String lastStartupCheckKey = "";
@@ -411,7 +423,8 @@ public class DistroProvisioner {
         if (prootFile == null || !prootFile.isFile()) {
             return;
         }
-        String checkKey = prootFile.getAbsolutePath() + "|" + cfg.getVersion() + "|" + cfg.getChannel() + "|" + cfg.getSource();
+        String checkKey = prootFile.getAbsolutePath() + "|" + cfg.getVersion() + "|" + cfg.getChannel() + "|"
+                + cfg.getSource();
         long now = System.currentTimeMillis();
         if (checkKey.equals(lastStartupCheckKey) && (now - lastStartupCheckTimeMs) < 300_000L) {
             return;
@@ -448,7 +461,8 @@ public class DistroProvisioner {
     }
 
     /**
-     * Reads installed [version, source, channel] from marker file and live `proot --version` output.
+     * Reads installed [version, source, channel] from marker file and live `proot
+     * --version` output.
      */
     public static String[] readInstalledProotMetadata(File prootFile, File markerFile, HostProfile profile) {
         String ver = "";
@@ -465,10 +479,13 @@ public class DistroProvisioner {
                     } else if (token.startsWith("channel=")) {
                         chan = token.substring("channel=".length()).trim();
                     } else if (token.startsWith("proot-static:")) {
-                        if (ver.isEmpty()) ver = token.substring("proot-static:".length()).trim();
-                        if ("unknown".equals(src)) src = "alpine";
+                        if (ver.isEmpty())
+                            ver = token.substring("proot-static:".length()).trim();
+                        if ("unknown".equals(src))
+                            src = "alpine";
                     } else if (token.startsWith("gitlab-ci:")) {
-                        if ("unknown".equals(src)) src = "gitlab";
+                        if ("unknown".equals(src))
+                            src = "gitlab";
                     } else if (token.startsWith("detected:") && ver.isEmpty()) {
                         ver = ProotReleaseResolver.extractVersionNumber(token);
                     }
@@ -488,13 +505,15 @@ public class DistroProvisioner {
         if (ver == null || ver.isEmpty()) {
             ver = (prootFile != null && prootFile.isFile()) ? "installed" : "none";
         }
-        return new String[]{ver, src, chan};
+        return new String[] { ver, src, chan };
     }
 
     /**
      * Tìm hoặc cài đặt đúng binary PRoot theo môi trường:
-     * - Termux: ưu tiên PRoot native của Termux ($PREFIX/bin/proot -> tự chạy pkg install proot nếu thiếu), dự phòng proot-static.
-     * - Docker / Linux thuần / WSL: ưu tiên proot-static >= 5.3 đúng ELF arch, dự phòng hệ thống hoặc GitLab/Legacy.
+     * - Termux: ưu tiên PRoot native của Termux ($PREFIX/bin/proot -> tự chạy pkg
+     * install proot nếu thiếu), dự phòng proot-static.
+     * - Docker / Linux thuần / WSL: ưu tiên proot-static >= 5.3 đúng ELF arch, dự
+     * phòng hệ thống hoặc GitLab/Legacy.
      */
     public static File resolveProotExecutable(boolean allowDownloadOrInstall) throws Exception {
         HostProfile profile = HardwareProber.probeHost();
@@ -587,11 +606,11 @@ public class DistroProvisioner {
         String pkgBin = new File(prefix, "bin/pkg").isFile() ? prefix + "/bin/pkg" : "pkg";
         String aptBin = new File(prefix, "bin/apt-get").isFile() ? prefix + "/bin/apt-get" : "apt-get";
 
-        if (runPackageInstall(new String[]{pkgBin, "install", "-y", "proot"})) {
+        if (runPackageInstall(new String[] { pkgBin, "install", "-y", "proot" })) {
             return true;
         }
-        runPackageInstall(new String[]{aptBin, "update"});
-        return runPackageInstall(new String[]{
+        runPackageInstall(new String[] { aptBin, "update" });
+        return runPackageInstall(new String[] {
                 aptBin, "install", "-y", "-o", "Dpkg::Options::=--force-confnew", "proot"
         });
     }
@@ -622,7 +641,7 @@ public class DistroProvisioner {
     }
 
     private static File findSystemProotIfCompatible(String targetArch) {
-        for (String path : new String[]{"/usr/bin/proot", "/usr/local/bin/proot", "/bin/proot"}) {
+        for (String path : new String[] { "/usr/bin/proot", "/usr/local/bin/proot", "/bin/proot" }) {
             File f = new File(path);
             if (f.isFile() && f.canExecute() && HardwareProber.isElfFileCompatibleWithArch(f.toPath(), targetArch)) {
                 String out = readProcessOutput(f.getAbsolutePath(), "--version");
@@ -783,7 +802,8 @@ public class DistroProvisioner {
                 ProotReleaseInfo ref = ("custom".equals(cfg.getSource()))
                         ? null
                         : safeResolveGitHubForTemplate(cfg, arch);
-                ProotReleaseInfo customRel = ProotReleaseResolver.buildCustomReleaseInfo(cfg, arch, cfg.getChannel(), ref);
+                ProotReleaseInfo customRel = ProotReleaseResolver.buildCustomReleaseInfo(cfg, arch, cfg.getChannel(),
+                        ref);
                 if (!customRel.getDownloadUrl().toLowerCase(Locale.ROOT).contains("github.com")
                         && !customRel.getDownloadUrl().toLowerCase(Locale.ROOT).contains("githubusercontent.com")) {
                     OutputLogger.info(I18n.t("provision.proot.github_preferred_note"));
@@ -831,7 +851,8 @@ public class DistroProvisioner {
             } catch (Exception e) {
                 alpineError = e;
                 if ("alpine".equals(cfg.getSource())) {
-                    if (customError != null) e.addSuppressed(customError);
+                    if (customError != null)
+                        e.addSuppressed(customError);
                     throw e;
                 }
                 OutputLogger.warning(I18n.t("provision.proot.alpine_warn", e.getMessage()));
@@ -852,12 +873,16 @@ public class DistroProvisioner {
                 }
             } catch (Exception e) {
                 if ("gitlab".equals(cfg.getSource())) {
-                    if (customError != null) e.addSuppressed(customError);
+                    if (customError != null)
+                        e.addSuppressed(customError);
                     throw e;
                 }
                 OutputLogger.warning(I18n.t("provision.proot.gitlab_warn", e.getMessage()));
             } finally {
-                try { Files.deleteIfExists(tmpGitLab.toPath()); } catch (IOException ignored) {}
+                try {
+                    Files.deleteIfExists(tmpGitLab.toPath());
+                } catch (IOException ignored) {
+                }
             }
         }
 
@@ -873,12 +898,18 @@ public class DistroProvisioner {
             String detVer = detectInstalledVersionQuiet(prootFile, "5.3.0");
             writeStructuredProotMarker(markerFile, arch, detVer, cfg.getChannel(), "legacy");
         } catch (Exception legacyErr) {
-            if (customError != null) legacyErr.addSuppressed(customError);
-            if (githubError != null) legacyErr.addSuppressed(githubError);
-            if (alpineError != null) legacyErr.addSuppressed(alpineError);
+            if (customError != null)
+                legacyErr.addSuppressed(customError);
+            if (githubError != null)
+                legacyErr.addSuppressed(githubError);
+            if (alpineError != null)
+                legacyErr.addSuppressed(alpineError);
             throw legacyErr;
         } finally {
-            try { Files.deleteIfExists(tmpLegacy.toPath()); } catch (IOException ignored) {}
+            try {
+                Files.deleteIfExists(tmpLegacy.toPath());
+            } catch (IOException ignored) {
+            }
         }
     }
 
@@ -912,8 +943,14 @@ public class DistroProvisioner {
             String detected = detectInstalledVersionQuiet(targetProot, rel.getVersion());
             return !detected.isEmpty() ? detected : rel.getVersion();
         } finally {
-            try { Files.deleteIfExists(dlTmp.toPath()); } catch (IOException ignored) {}
-            try { Files.deleteIfExists(binTmp.toPath()); } catch (IOException ignored) {}
+            try {
+                Files.deleteIfExists(dlTmp.toPath());
+            } catch (IOException ignored) {
+            }
+            try {
+                Files.deleteIfExists(binTmp.toPath());
+            } catch (IOException ignored) {
+            }
         }
     }
 
@@ -940,7 +977,7 @@ public class DistroProvisioner {
     }
 
     private static void writeStructuredProotMarker(File markerFile, String arch, String version,
-                                                   String channel, String source) {
+            String channel, String source) {
         String content = "arch=" + arch
                 + "|version=" + (version != null ? version : "unknown")
                 + "|channel=" + (channel != null ? channel : "stable")
@@ -950,15 +987,16 @@ public class DistroProvisioner {
     }
 
     private static String fetchAlpineApkBinary(String repoSection, String packageName, String innerBinaryPath,
-                                               String normalizedArch, File targetFile, String displayPrefix,
-                                               int minBytes) throws Exception {
+            String normalizedArch, File targetFile, String displayPrefix,
+            int minBytes) throws Exception {
         return fetchAlpineApkBinary(ALPINE_REPO_BASE, repoSection, packageName, innerBinaryPath,
                 normalizedArch, targetFile, displayPrefix, minBytes);
     }
 
-    private static String fetchAlpineApkBinary(String repoBase, String repoSection, String packageName, String innerBinaryPath,
-                                               String normalizedArch, File targetFile, String displayPrefix,
-                                               int minBytes) throws Exception {
+    private static String fetchAlpineApkBinary(String repoBase, String repoSection, String packageName,
+            String innerBinaryPath,
+            String normalizedArch, File targetFile, String displayPrefix,
+            int minBytes) throws Exception {
         String alpineArch = toAlpineArch(normalizedArch);
         String repoUrl = repoBase + repoSection + "/" + alpineArch + "/";
         if (targetFile.getParentFile() != null && !targetFile.getParentFile().exists()) {
@@ -1006,17 +1044,30 @@ public class DistroProvisioner {
             Files.move(extractedTmp.toPath(), targetFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
             return version;
         } finally {
-            try { Files.deleteIfExists(indexGzFile.toPath()); } catch (IOException ignored) {}
-            try { Files.deleteIfExists(apkFile.toPath()); } catch (IOException ignored) {}
-            try { Files.deleteIfExists(extractedTmp.toPath()); } catch (IOException ignored) {}
+            try {
+                Files.deleteIfExists(indexGzFile.toPath());
+            } catch (IOException ignored) {
+            }
+            try {
+                Files.deleteIfExists(apkFile.toPath());
+            } catch (IOException ignored) {
+            }
+            try {
+                Files.deleteIfExists(extractedTmp.toPath());
+            } catch (IOException ignored) {
+            }
         }
     }
 
     private static String toAlpineArch(String normalizedArch) {
-        if ("aarch64".equals(normalizedArch)) return "aarch64";
-        if ("x86".equals(normalizedArch)) return "x86";
-        if ("armv7".equals(normalizedArch) || "arm".equals(normalizedArch)) return "armv7";
-        if ("armhf".equals(normalizedArch)) return "armhf";
+        if ("aarch64".equals(normalizedArch))
+            return "aarch64";
+        if ("x86".equals(normalizedArch))
+            return "x86";
+        if ("armv7".equals(normalizedArch) || "arm".equals(normalizedArch))
+            return "armv7";
+        if ("armhf".equals(normalizedArch))
+            return "armhf";
         return "x86_64";
     }
 

@@ -45,8 +45,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Logger;
 
 /**
- * Entrypoint cho chế độ Minecraft Plugin (Bukkit / CraftBukkit / SpigotMC / Paper / Purpur).
- * Không hỗ trợ Folia. Sử dụng JVM và Bukkit/Paper API có sẵn của máy chủ Minecraft.
+ * Entrypoint cho chế độ Minecraft Plugin (Bukkit / CraftBukkit / SpigotMC /
+ * Paper / Purpur).
+ * Không hỗ trợ Folia. Sử dụng JVM và Bukkit/Paper API có sẵn của máy chủ
+ * Minecraft.
  */
 public class MjtPaperPlugin extends JavaPlugin {
 
@@ -229,7 +231,7 @@ public class MjtPaperPlugin extends JavaPlugin {
             case "yes":
             case "y":
                 if (MjtCliEngine.hasPendingSetupConfirmation() && !hasPendingRestartRequest(sender)) {
-                    handlePaperSetup(sender, new String[]{"confirm"});
+                    handlePaperSetup(sender, new String[] { "confirm" });
                 } else {
                     handleConfirmRestart(sender);
                 }
@@ -337,10 +339,13 @@ public class MjtPaperPlugin extends JavaPlugin {
             }
         }
         if (args.length == 2 && ("setting".equalsIgnoreCase(args[0]) || "settings".equalsIgnoreCase(args[0]))) {
-            return filterPrefix(Arrays.asList("list", "get", "set", "general", "proot", "account", "service", "sshd", "sftp", "ftp", "all"), args[1]);
+            return filterPrefix(Arrays.asList("list", "get", "set", "general", "proot", "account", "service", "sshd",
+                    "sftp", "ftp", "all"), args[1]);
         }
         if (args.length == 2 && "proot".equalsIgnoreCase(args[0])) {
-            return filterPrefix(Arrays.asList("status", "check", "update", "channel", "version", "source", "backend", "custom-url"), args[1]);
+            return filterPrefix(
+                    Arrays.asList("status", "check", "update", "channel", "version", "source", "backend", "custom-url"),
+                    args[1]);
         }
         if (args.length == 3 && "proot".equalsIgnoreCase(args[0]) && "backend".equalsIgnoreCase(args[1])) {
             return filterPrefix(Arrays.asList("auto", "proot", "userns", "rootless", "host"), args[2]);
@@ -354,7 +359,7 @@ public class MjtPaperPlugin extends JavaPlugin {
         if (args.length == 2 && ("lang".equalsIgnoreCase(args[0]) || "language".equalsIgnoreCase(args[0]))) {
             List<String> matches = new ArrayList<>();
             String prefix = args[1].toLowerCase(Locale.ROOT);
-            for (String code : new String[]{"en", "vi"}) {
+            for (String code : new String[] { "en", "vi" }) {
                 if (code.startsWith(prefix)) {
                     matches.add(code);
                 }
@@ -365,7 +370,7 @@ public class MjtPaperPlugin extends JavaPlugin {
             List<String> matches = new ArrayList<>();
             String prefix = args[1].toLowerCase(Locale.ROOT);
             if ("setup".equalsIgnoreCase(args[0])) {
-                for (String kw : new String[]{"confirm", "cancel", "--yes"}) {
+                for (String kw : new String[] { "confirm", "cancel", "--yes" }) {
                     if (kw.startsWith(prefix)) {
                         matches.add(kw);
                     }
@@ -514,7 +519,7 @@ public class MjtPaperPlugin extends JavaPlugin {
     }
 
     private synchronized void startContainerAsync(String distroId, CommandSender notifyTarget,
-                                                  boolean forceSwitchDistro) {
+            boolean forceSwitchDistro) {
         if (!isLinuxHost()) {
             String msg = I18n.t("paper.non_linux_cmd", System.getProperty("os.name"));
             if (notifyTarget != null)

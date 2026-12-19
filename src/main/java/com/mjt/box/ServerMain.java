@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.mjt.box.boot.HardwareProber;
+// import com.mjt.box.bridge.MjtControlBridgeServer;
 import com.mjt.box.cli.MjtCliEngine;
 import com.mjt.box.config.ConfigManager;
 import com.mjt.box.config.MinecraftPlayerAccessManager;
@@ -52,7 +53,8 @@ public class ServerMain {
             }
         }
 
-        // Standard CLI invocation: e.g. `java -jar mjt-box.jar mjtbox <subcmd>` or `--help`
+        // Standard CLI invocation: e.g. `java -jar mjt-box.jar mjtbox <subcmd>` or
+        // `--help`
         int cliExit = MjtCliEngine.tryHandleStartupInvocation(args);
         if (cliExit >= 0) {
             System.exit(cliExit);
@@ -80,7 +82,8 @@ public class ServerMain {
         OutputLogger.kv(I18n.t("app.mode.label"),
                 I18n.t(isNoGui ? "app.mode.standalone.nogui" : "app.mode.standalone"));
         OutputLogger.kv(I18n.t("app.workdir.label"), MjtPaths.getBaseDir().getAbsolutePath());
-        OutputLogger.kv(I18n.t("app.datadir.label"), MjtPaths.MJT_DIR + "/ | config/ | " + I18n.EXTERNAL_LANG_DIR + "/");
+        OutputLogger.kv(I18n.t("app.datadir.label"),
+                MjtPaths.MJT_DIR + "/ | config/ | " + I18n.EXTERNAL_LANG_DIR + "/");
         OutputLogger.lightRule();
 
         ServiceConfigManager.ensureConfigLayout();
@@ -92,6 +95,7 @@ public class ServerMain {
                 startupFile.getPath(), StartupScriptManager.countExecutableLines()));
 
         MjtCliEngine.startIpcServer();
+        // MjtControlBridgeServer.startIfEnabled("standalone");
 
         for (String startupCmd : extractStartupCmdArgs(args)) {
             MjtCliEngine.CliResult cmdRes = MjtCliEngine.executeLine(startupCmd, "startup-arg", "standalone");
@@ -183,10 +187,12 @@ public class ServerMain {
             } finally {
                 networkManager.stop();
                 serviceManager.stop();
+                // MjtControlBridgeServer.stop();
                 MjtCliEngine.stopIpcServer();
             }
 
         } catch (Exception e) {
+            // MjtControlBridgeServer.stop();
             MjtCliEngine.stopIpcServer();
             System.err.println("\n[MJTBox-Fatal] " + I18n.t("app.fatal", e.getMessage()));
             e.printStackTrace();
@@ -195,10 +201,12 @@ public class ServerMain {
 
     private static List<String> extractStartupCmdArgs(String[] args) {
         List<String> out = new ArrayList<>();
-        if (args == null) return out;
+        if (args == null)
+            return out;
         for (int i = 0; i < args.length; i++) {
             String a = args[i];
-            if (a == null) continue;
+            if (a == null)
+                continue;
             if (a.startsWith("--cmd=") || a.startsWith("-cmd=")) {
                 out.add(a.substring(a.indexOf('=') + 1));
             } else if (("--cmd".equals(a) || "-cmd".equals(a)) && i + 1 < args.length) {
@@ -209,10 +217,12 @@ public class ServerMain {
     }
 
     private static String extractCliLangArg(String[] args) {
-        if (args == null) return null;
+        if (args == null)
+            return null;
         for (int i = 0; i < args.length; i++) {
             String a = args[i];
-            if (a == null) continue;
+            if (a == null)
+                continue;
             if (a.startsWith("--lang=") || a.startsWith("-lang=")) {
                 return a.substring(a.indexOf('=') + 1);
             }
@@ -224,8 +234,8 @@ public class ServerMain {
     }
 
     private static void printStartupSummary(ServiceManager serviceManager,
-                                            VirtualNetworkManager networkManager,
-                                            String targetRootfs, String targetShell) {
+            VirtualNetworkManager networkManager,
+            String targetRootfs, String targetShell) {
         int muxPort = networkManager.getActiveMultiplexerPort();
         boolean udpActive = networkManager.isMultiplexerUdpActive();
         String netDesc;
@@ -249,7 +259,8 @@ public class ServerMain {
     }
 
     /**
-     * Prompts Yes/No confirmation before restarting PRoot and re-running startup-commands.sh.
+     * Prompts Yes/No confirmation before restarting PRoot and re-running
+     * startup-commands.sh.
      * Never closes the input stream to preserve System.in.
      */
     public static boolean askRestartConfirmation(InputStream in, PrintStream out) {
@@ -296,7 +307,8 @@ public class ServerMain {
     }
 
     /**
-     * Đảm bảo PRoot + Rootfs đã được cài đặt và đồng bộ hóa với .mjt/profile trong MjtPaths.
+     * Đảm bảo PRoot + Rootfs đã được cài đặt và đồng bộ hóa với .mjt/profile trong
+     * MjtPaths.
      * Dùng chung cho cả chế độ Standalone và chế độ Plugin (Paper).
      */
     public static String[] ensureEnvironmentProvisioned(boolean allowInteractiveMenu, String fallbackDistroId)
@@ -305,7 +317,7 @@ public class ServerMain {
     }
 
     public static String[] ensureEnvironmentProvisioned(boolean allowInteractiveMenu, String fallbackDistroId,
-                                                        boolean forceSwitchIfDifferent)
+            boolean forceSwitchIfDifferent)
             throws Exception {
         File profile = MjtPaths.resolveProfileFile();
         String targetRootfs = null;

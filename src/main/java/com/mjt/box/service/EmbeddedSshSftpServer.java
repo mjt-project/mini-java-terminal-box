@@ -62,7 +62,8 @@ import java.util.stream.Collectors;
 
 /**
  * Máy chủ SSH / SFTP tích hợp dựa trên Apache MINA SSHD.
- * Có thể chạy kết hợp SSH + SFTP trên cùng 1 cổng, hoặc chạy tách riêng SSH-only / SFTP-only.
+ * Có thể chạy kết hợp SSH + SFTP trên cùng 1 cổng, hoặc chạy tách riêng
+ * SSH-only / SFTP-only.
  */
 public class EmbeddedSshSftpServer {
 
@@ -84,7 +85,7 @@ public class EmbeddedSshSftpServer {
     private volatile boolean running = false;
 
     public EmbeddedSshSftpServer(ServiceConfig sshConfig, ServiceConfig sftpConfig,
-                                 Path hostKeyPath, Set<Integer> excludedPorts) {
+            Path hostKeyPath, Set<Integer> excludedPorts) {
         this(sshConfig, sftpConfig,
                 ServiceConfigManager.loadSshdDaemonConfig(),
                 ServiceConfigManager.loadSftpDaemonConfig(),
@@ -92,15 +93,15 @@ public class EmbeddedSshSftpServer {
     }
 
     public EmbeddedSshSftpServer(ServiceConfig sshConfig, ServiceConfig sftpConfig,
-                                 SshdDaemonConfig sshdConfig, SftpDaemonConfig sftpDaemonConfig,
-                                 Path hostKeyPath, Set<Integer> excludedPorts) {
+            SshdDaemonConfig sshdConfig, SftpDaemonConfig sftpDaemonConfig,
+            Path hostKeyPath, Set<Integer> excludedPorts) {
         this(sshConfig, sftpConfig, sshdConfig, sftpDaemonConfig, null, hostKeyPath, excludedPorts);
     }
 
     public EmbeddedSshSftpServer(ServiceConfig sshConfig, ServiceConfig sftpConfig,
-                                 SshdDaemonConfig sshdConfig, SftpDaemonConfig sftpDaemonConfig,
-                                 AccountDirectoryConfig accountConfig,
-                                 Path hostKeyPath, Set<Integer> excludedPorts) {
+            SshdDaemonConfig sshdConfig, SftpDaemonConfig sftpDaemonConfig,
+            AccountDirectoryConfig accountConfig,
+            Path hostKeyPath, Set<Integer> excludedPorts) {
         if (sshConfig == null && sftpConfig == null) {
             throw new IllegalArgumentException(I18n.t("ssh.require_one"));
         }
@@ -226,8 +227,10 @@ public class EmbeddedSshSftpServer {
                         ? Duration.ofSeconds(sshdConfig.getClientAliveIntervalSec())
                         : Duration.ZERO);
         CoreModuleProperties.HEARTBEAT_NO_REPLY_MAX.set(server, sshdConfig.getClientAliveCountMax());
-        CoreModuleProperties.CHANNEL_OPEN_TIMEOUT.set(server, Duration.ofSeconds(sshdConfig.getChannelOpenTimeoutSec()));
-        CoreModuleProperties.COMMAND_EXIT_TIMEOUT.set(server, Duration.ofSeconds(sshdConfig.getCommandExitTimeoutSec()));
+        CoreModuleProperties.CHANNEL_OPEN_TIMEOUT.set(server,
+                Duration.ofSeconds(sshdConfig.getChannelOpenTimeoutSec()));
+        CoreModuleProperties.COMMAND_EXIT_TIMEOUT.set(server,
+                Duration.ofSeconds(sshdConfig.getCommandExitTimeoutSec()));
         CoreModuleProperties.TCP_NODELAY.set(server, sshdConfig.isTcpNoDelay());
         CoreModuleProperties.SOCKET_KEEPALIVE.set(server, sshdConfig.isSocketKeepAlive());
         CoreModuleProperties.WINDOW_SIZE.set(server, sshdConfig.getWindowSize());
@@ -459,7 +462,7 @@ public class EmbeddedSshSftpServer {
     }
 
     private static boolean authenticateKeyDirect(PublickeyAuthenticator auth, String username,
-                                                 PublicKey key, ServerSession session) {
+            PublicKey key, ServerSession session) {
         if (auth == null) {
             return false;
         }
@@ -554,7 +557,7 @@ public class EmbeddedSshSftpServer {
 
             @Override
             public void writing(ServerSession session, String remoteHandle, FileHandle localHandle,
-                                long offset, byte[] data, int dataOffset, int dataLen) throws IOException {
+                    long offset, byte[] data, int dataOffset, int dataLen) throws IOException {
                 rejectIfReadOnly(session);
             }
 
@@ -565,7 +568,7 @@ public class EmbeddedSshSftpServer {
 
             @Override
             public void moving(ServerSession session, Path srcPath, Path dstPath,
-                               java.util.Collection<java.nio.file.CopyOption> opts) throws IOException {
+                    java.util.Collection<java.nio.file.CopyOption> opts) throws IOException {
                 rejectIfReadOnly(session);
             }
 
@@ -651,7 +654,7 @@ public class EmbeddedSshSftpServer {
     }
 
     private static boolean authenticateWithKey(PublickeyAuthenticator auth, ServiceConfig cfg,
-                                               String username, PublicKey key, ServerSession session) {
+            String username, PublicKey key, ServerSession session) {
         if (auth == null || cfg == null) {
             return false;
         }
@@ -701,10 +704,24 @@ public class EmbeddedSshSftpServer {
             this.message = message;
         }
 
-        @Override public void setInputStream(InputStream in) {}
-        @Override public void setOutputStream(OutputStream out) { this.out = out; }
-        @Override public void setErrorStream(OutputStream err) { this.err = err; }
-        @Override public void setExitCallback(ExitCallback callback) { this.exitCallback = callback; }
+        @Override
+        public void setInputStream(InputStream in) {
+        }
+
+        @Override
+        public void setOutputStream(OutputStream out) {
+            this.out = out;
+        }
+
+        @Override
+        public void setErrorStream(OutputStream err) {
+            this.err = err;
+        }
+
+        @Override
+        public void setExitCallback(ExitCallback callback) {
+            this.exitCallback = callback;
+        }
 
         @Override
         public void start(ChannelSession channel, Environment env) throws IOException {
@@ -764,10 +781,25 @@ public class EmbeddedSshSftpServer {
             this.showShellBanner = showShellBanner;
         }
 
-        @Override public void setInputStream(InputStream in) { this.in = in; }
-        @Override public void setOutputStream(OutputStream out) { this.out = out; }
-        @Override public void setErrorStream(OutputStream err) { this.err = err; }
-        @Override public void setExitCallback(ExitCallback callback) { this.exitCallback = callback; }
+        @Override
+        public void setInputStream(InputStream in) {
+            this.in = in;
+        }
+
+        @Override
+        public void setOutputStream(OutputStream out) {
+            this.out = out;
+        }
+
+        @Override
+        public void setErrorStream(OutputStream err) {
+            this.err = err;
+        }
+
+        @Override
+        public void setExitCallback(ExitCallback callback) {
+            this.exitCallback = callback;
+        }
 
         @Override
         public void start(ChannelSession channel, Environment env) throws IOException {
@@ -791,8 +823,8 @@ public class EmbeddedSshSftpServer {
             boolean isInteractiveShell = (execCommand == null);
             boolean ptyRequested = isInteractiveShell
                     && (!env.getPtyModes().isEmpty()
-                        || env.getEnv().containsKey(Environment.ENV_TERM)
-                        || env.getEnv().containsKey(Environment.ENV_COLUMNS));
+                            || env.getEnv().containsKey(Environment.ENV_TERM)
+                            || env.getEnv().containsKey(Environment.ENV_COLUMNS));
 
             this.promptUser = ProotOrchestrator.sanitizePromptToken(session.getUsername(),
                     ProotOrchestrator.sanitizePromptToken(sshConfig.getUsername(), "mjt"));
@@ -807,7 +839,8 @@ public class EmbeddedSshSftpServer {
             this.runnerThread.start();
         }
 
-        private void runProcess(Environment env, boolean isInteractiveShell, boolean ptyRequested, String effectiveShellMode) {
+        private void runProcess(Environment env, boolean isInteractiveShell, boolean ptyRequested,
+                String effectiveShellMode) {
             int exitCode = -1;
             SignalListener signalListener = null;
             Thread promptThread = null;
@@ -820,7 +853,8 @@ public class EmbeddedSshSftpServer {
                 String[] activeProfile = !"host".equals(effectiveShellMode)
                         ? ProotOrchestrator.readHealthyActiveProfile()
                         : null;
-                if (activeProfile == null && !"host".equals(effectiveShellMode) && !"proot".equals(effectiveShellMode)) {
+                if (activeProfile == null && !"host".equals(effectiveShellMode)
+                        && !"proot".equals(effectiveShellMode)) {
                     activeProfile = ProotOrchestrator.readStoredHealthyRootfsProfile();
                 }
                 this.rootfsRealPath = (activeProfile != null)
@@ -1218,7 +1252,7 @@ public class EmbeddedSshSftpServer {
                                     break;
                                 }
                             }
-                            writeToOut(new byte[]{'\b', ' ', '\b'});
+                            writeToOut(new byte[] { '\b', ' ', '\b' });
                         }
                     } else if (b == 0x03) {
                         lastWasCr = false;
@@ -1228,7 +1262,7 @@ public class EmbeddedSshSftpServer {
                         boolean escalate = (now - this.lastCtrlCTimeMs) < 1500L;
                         this.lastCtrlCTimeMs = now;
 
-                        writeToOut(new byte[]{'^', 'C', '\r', '\n'});
+                        writeToOut(new byte[] { '^', 'C', '\r', '\n' });
                         boolean killedJob = interruptForegroundJobs(this.process, escalate);
                         if (!killedJob && this.enableJavaPrompt) {
                             synchronized (promptLock) {
@@ -1248,7 +1282,7 @@ public class EmbeddedSshSftpServer {
                     } else if (b == 0x1C) {
                         lastWasCr = false;
                         lineBuf.clear();
-                        writeToOut(new byte[]{'^', '\\', '\r', '\n'});
+                        writeToOut(new byte[] { '^', '\\', '\r', '\n' });
                         interruptForegroundJobs(this.process, true);
                     } else if (b == 0x0C) {
                         lastWasCr = false;
@@ -1364,7 +1398,7 @@ public class EmbeddedSshSftpServer {
 
         private void flushLineToProcess(List<Byte> lineBuf, OutputStream procIn)
                 throws IOException {
-            writeToOut(new byte[]{'\r', '\n'});
+            writeToOut(new byte[] { '\r', '\n' });
             byte[] data = new byte[lineBuf.size() + 1];
             for (int i = 0; i < lineBuf.size(); i++) {
                 data[i] = lineBuf.get(i);
@@ -1429,7 +1463,8 @@ public class EmbeddedSshSftpServer {
                 if (cwd == null) {
                     return "~";
                 }
-                // Kiểm tra rootfs trước vì rootfs thường nằm bên trong thư mục MJT Box (workspaceRealPath)
+                // Kiểm tra rootfs trước vì rootfs thường nằm bên trong thư mục MJT Box
+                // (workspaceRealPath)
                 if (rootfsRealPath != null && cwd.startsWith(rootfsRealPath)) {
                     String rel = rootfsRealPath.relativize(cwd).toString().replace('\\', '/');
                     return rel.isEmpty() ? "/" : "/" + rel;

@@ -24,3 +24,4 @@ server_testing-DoNOTPUSH/
 
 # --- Log files ---
 *.log
+.aider*

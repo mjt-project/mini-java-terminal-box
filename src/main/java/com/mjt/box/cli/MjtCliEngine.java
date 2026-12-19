@@ -46,13 +46,17 @@ import java.util.Properties;
 import java.util.function.Consumer;
 
 /**
- * Unified standardized CLI command processor for the {@code mjtbox} command family
- * ({@code mjtbox reload}, {@code mjtbox restart}, {@code mjtbox setting}, {@code mjtbox proot},
- * {@code mjtbox lang}, {@code mjtbox status}, {@code mjtbox version}, {@code mjtbox help}).
+ * Unified standardized CLI command processor for the {@code mjtbox} command
+ * family
+ * ({@code mjtbox reload}, {@code mjtbox restart}, {@code mjtbox setting},
+ * {@code mjtbox proot},
+ * {@code mjtbox lang}, {@code mjtbox status}, {@code mjtbox version},
+ * {@code mjtbox help}).
  *
  * Runs identically from:
  * - Startup JAR CLI arguments ({@code java -jar mjt-box.jar mjtbox ...})
- * - Interactive startup prompts ({@link com.mjt.box.ui.ConsoleMenu} / restart dialog)
+ * - Interactive startup prompts ({@link com.mjt.box.ui.ConsoleMenu} / restart
+ * dialog)
  * - Running PRoot / SSH terminals via the {@code .mjt-box/cli} IPC queue
  * - Minecraft Paper / Spigot console & chat ({@code /mjtbox})
  */
@@ -80,10 +84,21 @@ public final class MjtCliEngine {
             this.prompt = prompt != null ? prompt : "";
         }
 
-        public int getExitCode() { return exitCode; }
-        public String getOutput() { return output; }
-        public String getAction() { return action; }
-        public String getPrompt() { return prompt; }
+        public int getExitCode() {
+            return exitCode;
+        }
+
+        public String getOutput() {
+            return output;
+        }
+
+        public String getAction() {
+            return action;
+        }
+
+        public String getPrompt() {
+            return prompt;
+        }
     }
 
     public static final class SetupPlan {
@@ -92,7 +107,8 @@ public final class MjtCliEngine {
         private final boolean reinstall;
         private final CliResult immediateResult;
 
-        private SetupPlan(boolean readyToExecute, DistroManifest manifest, boolean reinstall, CliResult immediateResult) {
+        private SetupPlan(boolean readyToExecute, DistroManifest manifest, boolean reinstall,
+                CliResult immediateResult) {
             this.readyToExecute = readyToExecute;
             this.manifest = manifest;
             this.reinstall = reinstall;
@@ -107,10 +123,21 @@ public final class MjtCliEngine {
             return new SetupPlan(false, null, false, result);
         }
 
-        public boolean isReadyToExecute() { return readyToExecute; }
-        public DistroManifest getManifest() { return manifest; }
-        public boolean isReinstall() { return reinstall; }
-        public CliResult getImmediateResult() { return immediateResult; }
+        public boolean isReadyToExecute() {
+            return readyToExecute;
+        }
+
+        public DistroManifest getManifest() {
+            return manifest;
+        }
+
+        public boolean isReinstall() {
+            return reinstall;
+        }
+
+        public CliResult getImmediateResult() {
+            return immediateResult;
+        }
     }
 
     private static final class PendingSetup {
@@ -151,11 +178,25 @@ public final class MjtCliEngine {
             this.stopCallback = stopCallback;
         }
 
-        public ServiceManager getServiceManager() { return serviceManager; }
-        public VirtualNetworkManager getNetworkManager() { return networkManager; }
-        public ProotOrchestrator getOrchestrator() { return orchestrator; }
-        public String getActiveRootfs() { return activeRootfs; }
-        public String getActiveShell() { return activeShell; }
+        public ServiceManager getServiceManager() {
+            return serviceManager;
+        }
+
+        public VirtualNetworkManager getNetworkManager() {
+            return networkManager;
+        }
+
+        public ProotOrchestrator getOrchestrator() {
+            return orchestrator;
+        }
+
+        public String getActiveRootfs() {
+            return activeRootfs;
+        }
+
+        public String getActiveShell() {
+            return activeShell;
+        }
     }
 
     private static final RuntimeHooks ACTIVE_HOOKS = new RuntimeHooks();
@@ -199,9 +240,11 @@ public final class MjtCliEngine {
 
     /**
      * Handles startup CLI invocations such as:
-     * {@code java -jar mjt-box.jar mjtbox <cmd>...} or {@code java -jar mjt-box.jar --help}.
+     * {@code java -jar mjt-box.jar mjtbox <cmd>...} or
+     * {@code java -jar mjt-box.jar --help}.
      *
-     * @return Exit code >= 0 if handled cleanly as a one-shot CLI call and JVM should exit,
+     * @return Exit code >= 0 if handled cleanly as a one-shot CLI call and JVM
+     *         should exit,
      *         or {@code -1} if normal startup should proceed.
      */
     public static int tryHandleStartupInvocation(String[] rawArgs) {
@@ -227,12 +270,14 @@ public final class MjtCliEngine {
         }
         for (int i = 0; i < rawArgs.length; i++) {
             String cur = rawArgs[i];
-            if (cur == null) continue;
+            if (cur == null)
+                continue;
             if ("--cmd".equals(cur) || "-cmd".equals(cur) || "--lang".equals(cur) || "-lang".equals(cur)) {
                 i++;
                 continue;
             }
-            if (cur.startsWith("--cmd=") || cur.startsWith("-cmd=") || cur.startsWith("--lang=") || cur.startsWith("-lang=")) {
+            if (cur.startsWith("--cmd=") || cur.startsWith("-cmd=") || cur.startsWith("--lang=")
+                    || cur.startsWith("-lang=")) {
                 continue;
             }
             if (matchesCliSubject(cur)) {
@@ -256,7 +301,8 @@ public final class MjtCliEngine {
     }
 
     /**
-     * Executes a {@code mjtbox ...} raw command line typed at an interactive prompt.
+     * Executes a {@code mjtbox ...} raw command line typed at an interactive
+     * prompt.
      */
     public static CliResult executeLine(String rawLine, String origin, String mode) {
         List<String> tokens = tokenizeShellLine(rawLine);
@@ -357,9 +403,11 @@ public final class MjtCliEngine {
         String distroInput = null;
         if (args != null) {
             for (String raw : args) {
-                if (raw == null) continue;
+                if (raw == null)
+                    continue;
                 String a = raw.trim();
-                if (a.isEmpty()) continue;
+                if (a.isEmpty())
+                    continue;
                 String low = a.toLowerCase(Locale.ROOT);
                 if ("--yes".equals(low) || "-y".equals(low) || "--confirmed".equals(low) || "confirm".equals(low)) {
                     confirmed = true;
@@ -382,7 +430,8 @@ public final class MjtCliEngine {
 
         HostProfile host = HardwareProber.probeHost();
         if (!host.isLinuxKernel()) {
-            return SetupPlan.done(new CliResult(1, "[-] " + I18n.t("paper.non_linux_cmd", System.getProperty("os.name")), "none"));
+            return SetupPlan.done(
+                    new CliResult(1, "[-] " + I18n.t("paper.non_linux_cmd", System.getProperty("os.name")), "none"));
         }
 
         DistroManifest resolvedManifest = null;
@@ -438,7 +487,8 @@ public final class MjtCliEngine {
                     return SetupPlan.done(new CliResult(1, "[-] " + e.getMessage(), "none"));
                 }
                 StringBuilder menu = new StringBuilder();
-                menu.append("=== ").append(I18n.t("cli.setup.choose_title", HardwareProber.getSystemArchitecture())).append(" ===\n");
+                menu.append("=== ").append(I18n.t("cli.setup.choose_title", HardwareProber.getSystemArchitecture()))
+                        .append(" ===\n");
                 for (int i = 0; i < distros.size(); i++) {
                     DistroManifest d = distros.get(i);
                     menu.append(String.format("  [%d] %s (%s)%n", i + 1, d.getDisplayName(), d.getId()));
@@ -472,8 +522,10 @@ public final class MjtCliEngine {
     }
 
     /**
-     * Executes clean PRoot + rootfs installation (wiping existing rootfs & PRoot if {@code reinstall} is true,
-     * checking/updating PRoot per {@code config/proot-config.conf}, then provisioning the selected Linux rootfs).
+     * Executes clean PRoot + rootfs installation (wiping existing rootfs & PRoot if
+     * {@code reinstall} is true,
+     * checking/updating PRoot per {@code config/proot-config.conf}, then
+     * provisioning the selected Linux rootfs).
      */
     public static CliResult executeCleanSetup(DistroManifest manifest, boolean reinstall) {
         clearPendingSetup();
@@ -516,7 +568,8 @@ public final class MjtCliEngine {
                 DistroProvisioner.ensureCompatibleProot();
                 log.append("[*] ").append(I18n.t("cli.setup.proot_fallback", prootUpdateErr.getMessage())).append('\n');
             } catch (Exception fatalProotErr) {
-                return new CliResult(1, log.toString() + "[-] " + I18n.t("cli.proot.update_fail", fatalProotErr.getMessage()), "none");
+                return new CliResult(1,
+                        log.toString() + "[-] " + I18n.t("cli.proot.update_fail", fatalProotErr.getMessage()), "none");
             }
         }
 
@@ -667,7 +720,8 @@ public final class MjtCliEngine {
         ConfigManager.updateLanguageSetting(normalized);
         I18n.setLocale(normalized);
         I18n.ensureLangFiles();
-        return new CliResult(0, "[+] " + I18n.t("cli.lang.updated", normalized, ConfigManager.GENERAL_CONFIG_FILE), "none");
+        return new CliResult(0, "[+] " + I18n.t("cli.lang.updated", normalized, ConfigManager.GENERAL_CONFIG_FILE),
+                "none");
     }
 
     private static CliResult handleSetting(List<String> args) {
@@ -812,10 +866,12 @@ public final class MjtCliEngine {
             case "custom-url":
             case "url":
                 if (args.size() < 2) {
-                    return new CliResult(0, "custom-download-url=" + ProotConfigManager.getConfig().getCustomDownloadUrl(), "none");
+                    return new CliResult(0,
+                            "custom-download-url=" + ProotConfigManager.getConfig().getCustomDownloadUrl(), "none");
                 }
                 ProotConfigManager.setProotSetting("custom-download-url", args.get(1));
-                return new CliResult(0, "[+] custom-download-url=" + ProotConfigManager.getConfig().getCustomDownloadUrl(), "none");
+                return new CliResult(0,
+                        "[+] custom-download-url=" + ProotConfigManager.getConfig().getCustomDownloadUrl(), "none");
             case "backend":
             case "exec-backend":
             case "execution-backend":
@@ -824,7 +880,8 @@ public final class MjtCliEngine {
                             + " (active=" + RootlessRuntimeEngine.getActiveBackend().getDisplayName() + ")", "none");
                 }
                 ProotConfigManager.setProotSetting("execution-backend", args.get(1));
-                return new CliResult(0, "[+] execution-backend=" + ProotConfigManager.getConfig().getExecutionBackend(), "none");
+                return new CliResult(0, "[+] execution-backend=" + ProotConfigManager.getConfig().getExecutionBackend(),
+                        "none");
             case "help":
             case "--help":
             case "-h":
@@ -919,7 +976,8 @@ public final class MjtCliEngine {
     private static CliResult formatProotCheckOutput(ProotCheckResult r) {
         StringBuilder sb = new StringBuilder();
         sb.append("=== ").append(I18n.t("cli.proot.check_title")).append(" ===\n");
-        sb.append("  Arch / Channel    : ").append(r.getArch()).append(" | ").append(r.getConfig().getChannel()).append('\n');
+        sb.append("  Arch / Channel    : ").append(r.getArch()).append(" | ").append(r.getConfig().getChannel())
+                .append('\n');
         sb.append("  Configured Source : ").append(r.getConfig().getSource())
                 .append(" (target=").append(r.getConfig().getVersion()).append(")\n");
         if (r.getConfig().hasCustomDownloadUrl()) {
@@ -965,7 +1023,8 @@ public final class MjtCliEngine {
                 prootBin, MjtPaths.resolveInMjtDir("proot-version"), HardwareProber.probeHost());
         StringBuilder sb = new StringBuilder();
         sb.append("=== PRoot Config (").append(ProotConfigManager.PROOT_CONFIG_FILE).append(") ===\n");
-        sb.append("  installed-binary          : ").append(prootBin != null && prootBin.exists() ? prootBin.getPath() : "(missing)").append('\n');
+        sb.append("  installed-binary          : ")
+                .append(prootBin != null && prootBin.exists() ? prootBin.getPath() : "(missing)").append('\n');
         sb.append("  installed-version         : ").append(meta[0]).append(" (source=").append(meta[1]).append(")\n");
         ExecutionBackend activeBackend = RootlessRuntimeEngine.getActiveBackend();
         sb.append("  active-backend            : ").append(activeBackend.getDisplayName());
@@ -974,7 +1033,8 @@ public final class MjtCliEngine {
         }
         sb.append('\n');
         if (ProotOrchestrator.isPtraceBlockedOnHost()) {
-            sb.append("  kernel-ptrace             : BLOCKED by host container (").append(activeBackend.getDisplayName()).append(" active)\n");
+            sb.append("  kernel-ptrace             : BLOCKED by host container (")
+                    .append(activeBackend.getDisplayName()).append(" active)\n");
         }
         for (Map.Entry<String, String> e : ProotConfigManager.getSettingsSnapshot().entrySet()) {
             sb.append(String.format("  %-26s: %s\n", e.getKey(), e.getValue()));
@@ -1023,7 +1083,8 @@ public final class MjtCliEngine {
             sb.append(String.format("  %-30s = %s\n", "Ip", sshd.getIp()));
             sb.append(String.format("  %-30s = %s\n", "Port", sshd.getPortRaw()));
             sb.append(String.format("  %-30s = %s\n", "SmartMultiplexerRoute", sshd.isSmartMultiplexerRoute()));
-            sb.append(String.format("  %-30s = %s\n", "Hostname", sshd.getHostnameOverride().isEmpty() ? "mjt-box" : sshd.getHostnameOverride()));
+            sb.append(String.format("  %-30s = %s\n", "Hostname",
+                    sshd.getHostnameOverride().isEmpty() ? "mjt-box" : sshd.getHostnameOverride()));
             sb.append(String.format("  %-30s = %s\n", "MaxSessions", sshd.getMaxSessionsOverride()));
             sb.append(String.format("  %-30s = %s\n", "AllowTcpForwarding", sshd.getAllowTcpForwarding()));
             sb.append(String.format("  %-30s = %s\n", "PermitOpen", sshd.getPermitOpen()));
@@ -1039,9 +1100,11 @@ public final class MjtCliEngine {
             sb.append(String.format("  %-30s = %s\n", "Ip", sftpCfg.getIp()));
             sb.append(String.format("  %-30s = %s\n", "Port", sftpCfg.getPortRaw()));
             sb.append(String.format("  %-30s = %s\n", "SmartMultiplexerRoute", sftpCfg.isSmartMultiplexerRoute()));
-            sb.append(String.format("  %-30s = %s\n", "SftpVersion", sftpCfg.getSftpVersion() > 0 ? sftpCfg.getSftpVersion() : "auto"));
+            sb.append(String.format("  %-30s = %s\n", "SftpVersion",
+                    sftpCfg.getSftpVersion() > 0 ? sftpCfg.getSftpVersion() : "auto"));
             sb.append(String.format("  %-30s = %s\n", "AutoFollowLinks", sftpCfg.isAutoFollowLinks()));
-            sb.append(String.format("  %-30s = %s\n", "MaxOpenHandlesPerSession", sftpCfg.getMaxOpenHandlesPerSession()));
+            sb.append(
+                    String.format("  %-30s = %s\n", "MaxOpenHandlesPerSession", sftpCfg.getMaxOpenHandlesPerSession()));
         }
         if (summary || all || serviceGroup || "ftp".equals(section)) {
             FtpDaemonConfig ftpCfg = ServiceConfigManager.loadFtpDaemonConfig();
@@ -1360,7 +1423,8 @@ public final class MjtCliEngine {
                 if (marker.getParentFile() != null) {
                     marker.getParentFile().mkdirs();
                 }
-                Files.writeString(marker.toPath(), String.valueOf(ProcessHandle.current().pid()), StandardCharsets.UTF_8);
+                Files.writeString(marker.toPath(), String.valueOf(ProcessHandle.current().pid()),
+                        StandardCharsets.UTF_8);
             } else {
                 Files.deleteIfExists(marker.toPath());
             }
@@ -1570,7 +1634,8 @@ public final class MjtCliEngine {
             String customPrefix = ConfigManager.getCliPrefix();
             if (!"mjtbox".equalsIgnoreCase(customPrefix)) {
                 File customBin = new File(binDir, customPrefix);
-                Files.writeString(customBin.toPath(), "#!/bin/sh\nexec \"$(dirname \"$0\")/mjtbox\" \"$@\"\n", StandardCharsets.UTF_8);
+                Files.writeString(customBin.toPath(), "#!/bin/sh\nexec \"$(dirname \"$0\")/mjtbox\" \"$@\"\n",
+                        StandardCharsets.UTF_8);
                 customBin.setExecutable(true, false);
             }
         } catch (IOException ignored) {

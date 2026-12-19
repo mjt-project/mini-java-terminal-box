@@ -29,9 +29,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 /**
- * Netty Pipeline Bridge enabling PaperMC / SpigotMC to keep owning the public Minecraft port (25565)
- * while transparently forwarding non-Minecraft protocols (SSH, SFTP, HTTP, HTTPS/TLS, custom TCP)
- * to MJTBox's internal Smart Multiplexer over loopback without opening any additional public port.
+ * Netty Pipeline Bridge enabling PaperMC / SpigotMC to keep owning the public
+ * Minecraft port (25565)
+ * while transparently forwarding non-Minecraft protocols (SSH, SFTP, HTTP,
+ * HTTPS/TLS, custom TCP)
+ * to MJTBox's internal Smart Multiplexer over loopback without opening any
+ * additional public port.
  */
 public class PaperPortBridge {
 
@@ -69,7 +72,8 @@ public class PaperPortBridge {
     private Class<?> byteBufClass;
     private Method wrappedBufferMethod;
 
-    // Public interface Methods cached so package-private Netty subclasses (e.g. DefaultChannelPipeline) never hit IllegalAccessException
+    // Public interface Methods cached so package-private Netty subclasses (e.g.
+    // DefaultChannelPipeline) never hit IllegalAccessException
     private Method futureChannelMethod;
     private Method channelPipelineMethod;
     private Method channelEventLoopMethod;
@@ -109,7 +113,8 @@ public class PaperPortBridge {
             this.active = true;
             return true;
         }
-        // In case Paper binds its Netty TCP channel slightly after onEnable (e.g. startup phase)
+        // In case Paper binds its Netty TCP channel slightly after onEnable (e.g.
+        // startup phase)
         this.hookRetryThread = new Thread(() -> {
             for (int attempt = 0; attempt < 60 && running && !active; attempt++) {
                 try {
@@ -158,7 +163,8 @@ public class PaperPortBridge {
     }
 
     /**
-     * Evaluates incoming initial bytes to determine whether the connection belongs to PaperMC (Minecraft)
+     * Evaluates incoming initial bytes to determine whether the connection belongs
+     * to PaperMC (Minecraft)
      * or should be relayed cleanly to MJTBox Smart Multiplexer.
      */
     public static SniffAction evaluateInitialBytes(byte[] data, int length, boolean timeoutReached) {
@@ -328,7 +334,7 @@ public class PaperPortBridge {
         };
         return Proxy.newProxyInstance(
                 nettyClassLoader,
-                new Class<?>[]{channelInboundHandlerClass, channelHandlerClass},
+                new Class<?>[] { channelInboundHandlerClass, channelHandlerClass },
                 handler);
     }
 
@@ -344,7 +350,7 @@ public class PaperPortBridge {
             ChildBridgeSession session = new ChildBridgeSession(childChannel);
             Object childProxy = Proxy.newProxyInstance(
                     nettyClassLoader,
-                    new Class<?>[]{channelInboundHandlerClass, channelHandlerClass},
+                    new Class<?>[] { channelInboundHandlerClass, channelHandlerClass },
                     session);
             invokeM(pipelineAddFirstMethod, pipeline, CHILD_HANDLER_NAME, childProxy);
         } catch (Throwable ignored) {
@@ -482,8 +488,10 @@ public class PaperPortBridge {
                 return;
             }
 
-            // Fast zero-copy path for first packet: peek without modifying readerIndex or releasing pooled ByteBuf.
-            // Preserves original pooled/direct ByteBuf for Paper, ViaVersion, ViaBackwards, and ProtocolLib.
+            // Fast zero-copy path for first packet: peek without modifying readerIndex or
+            // releasing pooled ByteBuf.
+            // Preserves original pooled/direct ByteBuf for Paper, ViaVersion, ViaBackwards,
+            // and ProtocolLib.
             if (curState == STATE_SNIFFING && sniffBuf.size() == 0) {
                 byte[] peek = peekByteBuf(msg, 16384);
                 if (peek.length == 0) {
@@ -702,13 +710,26 @@ public class PaperPortBridge {
     private void forwardNoArgEvent(Object ctx, String eventMethod) {
         Method target;
         switch (eventMethod) {
-            case "channelActive": target = ctxFireChannelActiveMethod; break;
-            case "channelInactive": target = ctxFireChannelInactiveMethod; break;
-            case "channelRegistered": target = ctxFireChannelRegisteredMethod; break;
-            case "channelUnregistered": target = ctxFireChannelUnregisteredMethod; break;
-            case "channelReadComplete": target = ctxFireChannelReadCompleteMethod; break;
-            case "channelWritabilityChanged": target = ctxFireChannelWritabilityChangedMethod; break;
-            default: return;
+            case "channelActive":
+                target = ctxFireChannelActiveMethod;
+                break;
+            case "channelInactive":
+                target = ctxFireChannelInactiveMethod;
+                break;
+            case "channelRegistered":
+                target = ctxFireChannelRegisteredMethod;
+                break;
+            case "channelUnregistered":
+                target = ctxFireChannelUnregisteredMethod;
+                break;
+            case "channelReadComplete":
+                target = ctxFireChannelReadCompleteMethod;
+                break;
+            case "channelWritabilityChanged":
+                target = ctxFireChannelWritabilityChangedMethod;
+                break;
+            default:
+                return;
         }
         safeInvokeM(target, ctx);
     }
@@ -726,7 +747,7 @@ public class PaperPortBridge {
     }
 
     private static Object findServerConnection(Object mcServer) {
-        for (String mName : new String[]{"getConnection", "getServerConnection"}) {
+        for (String mName : new String[] { "getConnection", "getServerConnection" }) {
             try {
                 Method m = mcServer.getClass().getMethod(mName);
                 Object res = m.invoke(mcServer);

@@ -39,17 +39,23 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Multi-tier rootless execution engine for containers where kernel {@code ptrace(TRACEME)}
+ * Multi-tier rootless execution engine for containers where kernel
+ * {@code ptrace(TRACEME)}
  * is blocked ({@code Seccomp=2}, {@code CapEff=0}, {@code NoNewPrivs=1}).
  *
- * <p>Negotiates backends cleanly without touching host system / Docker settings:
+ * <p>
+ * Negotiates backends cleanly without touching host system / Docker settings:
  * <ol>
- *   <li>{@link ExecutionBackend#PROOT}: Standard PRoot ({@code ptrace})</li>
- *   <li>{@link ExecutionBackend#USERNS}: Kernel User Namespace ({@code bwrap} / {@code unshare -r -U -R})</li>
- *   <li>{@link ExecutionBackend#ROOTLESS_PRELOAD}: Pure user-space dynamic linker ({@code ld-linux}) +
- *       {@code LD_PRELOAD} ({@code libfakechroot.so} + {@code libfakeroot-tcp.so} + {@code faked-tcp})
- *       with self-provided UID=0, {@code /etc/resolv.conf}, {@code TMPDIR}, and {@code APT::Sandbox::User "root"}</li>
- *   <li>{@link ExecutionBackend#HOST}: Host container shell fallback</li>
+ * <li>{@link ExecutionBackend#PROOT}: Standard PRoot ({@code ptrace})</li>
+ * <li>{@link ExecutionBackend#USERNS}: Kernel User Namespace ({@code bwrap} /
+ * {@code unshare -r -U -R})</li>
+ * <li>{@link ExecutionBackend#ROOTLESS_PRELOAD}: Pure user-space dynamic linker
+ * ({@code ld-linux}) +
+ * {@code LD_PRELOAD} ({@code libfakechroot.so} + {@code libfakeroot-tcp.so} +
+ * {@code faked-tcp})
+ * with self-provided UID=0, {@code /etc/resolv.conf}, {@code TMPDIR}, and
+ * {@code APT::Sandbox::User "root"}</li>
+ * <li>{@link ExecutionBackend#HOST}: Host container shell fallback</li>
  * </ol>
  */
 public final class RootlessRuntimeEngine {
@@ -103,10 +109,10 @@ public final class RootlessRuntimeEngine {
         public final String cmdSubstValue;
 
         public PreloadSessionSpec(String bundleDir, String elfLoaderPath, String targetShellHostPath,
-                                  String libFakeChrootPath, String libFakeRootTcpPath, String fakedTcpPath,
-                                  String fakerootKey, String rootfsBasePath, String hostBaseDirPath,
-                                  String libraryPaths, String ldPreloadValue,
-                                  String excludePaths, String cmdSubstValue) {
+                String libFakeChrootPath, String libFakeRootTcpPath, String fakedTcpPath,
+                String fakerootKey, String rootfsBasePath, String hostBaseDirPath,
+                String libraryPaths, String ldPreloadValue,
+                String excludePaths, String cmdSubstValue) {
             this.bundleDir = bundleDir;
             this.elfLoaderPath = elfLoaderPath;
             this.targetShellHostPath = targetShellHostPath;
@@ -143,7 +149,7 @@ public final class RootlessRuntimeEngine {
         }
 
         public void applyEnvironment(Map<String, String> env, boolean pythonPtyWrapper,
-                                     String guestHome, String guestPath) {
+                String guestHome, String guestPath) {
             env.put("FAKECHROOT_BASE", rootfsBasePath);
             env.put("FAKECHROOT_ELFLOADER", elfLoaderPath);
             env.put("FAKECHROOT_EXCLUDE_PATH", excludePaths);
@@ -185,8 +191,10 @@ public final class RootlessRuntimeEngine {
     private static volatile boolean preloadProbeAttemptedFailed = false;
     private static volatile String cachedPreloadFailureReason = "";
 
-    private static final Pattern HREF_DEB_PATTERN = Pattern.compile("href=\"([^\"]+\\.deb)\"", Pattern.CASE_INSENSITIVE);
-    private static final Pattern POOL_PATH_PATTERN = Pattern.compile("(pool/(?:main|universe)/f/(?:fakechroot|fakeroot)/[^\"<>\\s]+\\.deb)",
+    private static final Pattern HREF_DEB_PATTERN = Pattern.compile("href=\"([^\"]+\\.deb)\"",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern POOL_PATH_PATTERN = Pattern.compile(
+            "(pool/(?:main|universe)/f/(?:fakechroot|fakeroot)/[^\"<>\\s]+\\.deb)",
             Pattern.CASE_INSENSITIVE);
 
     private RootlessRuntimeEngine() {
@@ -242,9 +250,12 @@ public final class RootlessRuntimeEngine {
     }
 
     /**
-     * Provisions rootless guest configuration inside {@code resolvedRootfs} so Ubuntu/Debian/Alpine
-     * commands work cleanly without host kernel capabilities: {@code /etc/resolv.conf},
-     * {@code /etc/hosts}, {@code /tmp}, {@code /workspace}, and {@code APT::Sandbox::User "root"}.
+     * Provisions rootless guest configuration inside {@code resolvedRootfs} so
+     * Ubuntu/Debian/Alpine
+     * commands work cleanly without host kernel capabilities:
+     * {@code /etc/resolv.conf},
+     * {@code /etc/hosts}, {@code /tmp}, {@code /workspace}, and
+     * {@code APT::Sandbox::User "root"}.
      */
     public static void prepareSelfProvidedGuestParams(File resolvedRootfs, String rootfsDir, File baseDir) {
         if (resolvedRootfs == null || !resolvedRootfs.isDirectory()) {
@@ -374,11 +385,13 @@ public final class RootlessRuntimeEngine {
     }
 
     /**
-     * Tier 2 probe: tries Bubblewrap ({@code bwrap}) or {@code unshare --user --map-root-user --root=...}
-     * without requiring {@code ptrace}. Returns null when host kernel/seccomp blocks user namespaces.
+     * Tier 2 probe: tries Bubblewrap ({@code bwrap}) or
+     * {@code unshare --user --map-root-user --root=...}
+     * without requiring {@code ptrace}. Returns null when host kernel/seccomp
+     * blocks user namespaces.
      */
     public static UserNsSessionSpec tryNegotiateUserNs(File resolvedRootfs, String rootfsDir, String shellPath,
-                                                         File baseDir, HostProfile profile) {
+            File baseDir, HostProfile profile) {
         if (profile == null || !profile.isLinuxKernel() || resolvedRootfs == null || !resolvedRootfs.isDirectory()) {
             return null;
         }
@@ -451,13 +464,16 @@ public final class RootlessRuntimeEngine {
     }
 
     /**
-     * Tier 3 probe & setup: Pure user-space execution using rootfs {@code ld-linux} +
-     * {@code LD_PRELOAD} ({@code libfakechroot.so} + {@code libfakeroot-tcp.so} + {@code faked-tcp}).
-     * Works even when {@code ptrace}, {@code unshare}, and {@code CAP_SYS_PTRACE} are blocked.
+     * Tier 3 probe & setup: Pure user-space execution using rootfs {@code ld-linux}
+     * +
+     * {@code LD_PRELOAD} ({@code libfakechroot.so} + {@code libfakeroot-tcp.so} +
+     * {@code faked-tcp}).
+     * Works even when {@code ptrace}, {@code unshare}, and {@code CAP_SYS_PTRACE}
+     * are blocked.
      */
     public static synchronized PreloadSessionSpec tryPrepareRootlessPreload(File resolvedRootfs, String rootfsDir,
-                                                                            String shellPath, File baseDir,
-                                                                            HostProfile profile, boolean quietIfCached) {
+            String shellPath, File baseDir,
+            HostProfile profile, boolean quietIfCached) {
         if (profile == null || !profile.isLinuxKernel() || resolvedRootfs == null || !resolvedRootfs.isDirectory()) {
             return null;
         }
@@ -542,7 +558,8 @@ public final class RootlessRuntimeEngine {
         String cmdSubst = "/sbin/ldconfig=/bin/true:/usr/sbin/ldconfig=/bin/true:"
                 + "/usr/bin/ischroot=/bin/true:/bin/mount=/bin/true:/bin/umount=/bin/true:"
                 + "/sbin/start-stop-daemon=/bin/true:/usr/sbin/invoke-rc.d=/bin/true:/sbin/sysctl=/bin/true";
-        // Load libfakeroot-tcp BEFORE libfakechroot so ownership/uid checks wrap translated chroot paths cleanly
+        // Load libfakeroot-tcp BEFORE libfakechroot so ownership/uid checks wrap
+        // translated chroot paths cleanly
         String ldPreload = fakeRootSo.getAbsolutePath() + ":" + fakeChrootSo.getAbsolutePath();
 
         PreloadSessionSpec spec = new PreloadSessionSpec(
@@ -587,9 +604,9 @@ public final class RootlessRuntimeEngine {
     }
 
     private static boolean provisionDebianRootlessBundle(File rootfs, File elfLoader, String rootfsLibPaths,
-                                                       OsReleaseMeta meta, String debArch, String triple,
-                                                       File bundleDir, File outFakeChroot, File outFakeRootTcp,
-                                                       File outFakedTcp) {
+            OsReleaseMeta meta, String debArch, String triple,
+            File bundleDir, File outFakeChroot, File outFakeRootTcp,
+            File outFakedTcp) {
         File stageDir = new File(bundleDir, "stage");
         DistroProvisioner.deleteRecursively(stageDir);
         stageDir.mkdirs();
@@ -730,7 +747,8 @@ public final class RootlessRuntimeEngine {
                     return true;
                 }
             }
-            // 2. Use rootfs's own dpkg-deb executed via rootfs ld-linux (zero ptrace needed)
+            // 2. Use rootfs's own dpkg-deb executed via rootfs ld-linux (zero ptrace
+            // needed)
             File rootfsDpkgDeb = resolvePathInsideRootfs(rootfs, "usr/bin/dpkg-deb");
             if (rootfsDpkgDeb != null && rootfsDpkgDeb.isFile()) {
                 List<String> cmd = Arrays.asList(
@@ -762,7 +780,8 @@ public final class RootlessRuntimeEngine {
                         return true;
                     }
                 }
-                return runExitZero(Arrays.asList("tar", "-xf", dataTar.getAbsolutePath(), "-C", destDir.getAbsolutePath()),
+                return runExitZero(
+                        Arrays.asList("tar", "-xf", dataTar.getAbsolutePath(), "-C", destDir.getAbsolutePath()),
                         null, 20) == 0;
             } finally {
                 try {
@@ -776,7 +795,8 @@ public final class RootlessRuntimeEngine {
     }
 
     /**
-     * Extracts the {@code data.tar.*} payload from a UNIX {@code ar} ({@code .deb}) archive in pure Java.
+     * Extracts the {@code data.tar.*} payload from a UNIX {@code ar} ({@code .deb})
+     * archive in pure Java.
      */
     public static File extractDebDataArchive(File debFile, File targetDir) throws IOException {
         if (debFile == null || !debFile.isFile()) {
@@ -852,18 +872,21 @@ public final class RootlessRuntimeEngine {
             String trackerUrl;
             String mirrorPrefix;
             if (meta.isDebian) {
-                trackerUrl = "https://packages.debian.org/" + meta.codename + "/" + debArch + "/" + pkgName + "/download";
+                trackerUrl = "https://packages.debian.org/" + meta.codename + "/" + debArch + "/" + pkgName
+                        + "/download";
                 mirrorPrefix = "http://deb.debian.org/debian/";
             } else {
                 boolean isPorts = "arm64".equals(debArch) || "armhf".equals(debArch);
-                trackerUrl = "https://packages.ubuntu.com/" + meta.codename + "/" + debArch + "/" + pkgName + "/download";
+                trackerUrl = "https://packages.ubuntu.com/" + meta.codename + "/" + debArch + "/" + pkgName
+                        + "/download";
                 mirrorPrefix = isPorts ? "http://ports.ubuntu.com/ubuntu-ports/" : "http://archive.ubuntu.com/ubuntu/";
             }
 
             try {
                 HttpRequest req = HttpRequest.newBuilder().uri(URI.create(trackerUrl))
                         .timeout(Duration.ofSeconds(10)).GET().build();
-                HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                HttpResponse<String> resp = client.send(req,
+                        HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
                 if (resp.statusCode() == 200) {
                     String path = parsePackageDownloadPathFromHtml(resp.body(), pkgName, debArch);
                     if (path != null) {
@@ -881,7 +904,8 @@ public final class RootlessRuntimeEngine {
             String poolDirUrl = mirrorPrefix + "pool/" + section + "/f/" + srcPkg + "/";
             HttpRequest poolReq = HttpRequest.newBuilder().uri(URI.create(poolDirUrl))
                     .timeout(Duration.ofSeconds(10)).GET().build();
-            HttpResponse<String> poolResp = client.send(poolReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> poolResp = client.send(poolReq,
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (poolResp.statusCode() == 200) {
                 String picked = selectBestPoolDebFilename(poolResp.body(), pkgName, debArch, meta.codename);
                 if (picked != null) {
@@ -900,7 +924,8 @@ public final class RootlessRuntimeEngine {
         Matcher m = POOL_PATH_PATTERN.matcher(html);
         while (m.find()) {
             String path = m.group(1);
-            if (path.contains("/" + pkgName + "_") && (path.endsWith("_" + debArch + ".deb") || path.endsWith("_all.deb"))) {
+            if (path.contains("/" + pkgName + "_")
+                    && (path.endsWith("_" + debArch + ".deb") || path.endsWith("_all.deb"))) {
                 return path;
             }
         }
@@ -912,7 +937,8 @@ public final class RootlessRuntimeEngine {
         return null;
     }
 
-    public static String selectBestPoolDebFilename(String directoryHtml, String pkgName, String debArch, String codename) {
+    public static String selectBestPoolDebFilename(String directoryHtml, String pkgName, String debArch,
+            String codename) {
         if (directoryHtml == null || directoryHtml.isEmpty()) {
             return null;
         }
@@ -947,7 +973,7 @@ public final class RootlessRuntimeEngine {
     }
 
     private static synchronized String ensureFakedTcpRunning(File elfLoader, String rootfsLibPaths,
-                                                             File fakedTcpBin, File bundleDir) {
+            File fakedTcpBin, File bundleDir) {
         if (isFakedHealthy() && activeFakedKey != null) {
             return activeFakedKey;
         }
@@ -999,7 +1025,7 @@ public final class RootlessRuntimeEngine {
     }
 
     private static boolean probeReturnsZeroUid(List<String> cmd,
-                                               java.util.function.Consumer<Map<String, String>> envHook) {
+            java.util.function.Consumer<Map<String, String>> envHook) {
         try {
             ProcessBuilder pb = new ProcessBuilder(cmd);
             pb.redirectErrorStream(true);
@@ -1059,7 +1085,7 @@ public final class RootlessRuntimeEngine {
         String arch = cpuArch != null ? cpuArch.toLowerCase(Locale.ROOT) : "";
         String[] candidates;
         if ("aarch64".equals(arch) || "arm64".equals(arch)) {
-            candidates = new String[]{
+            candidates = new String[] {
                     "lib/ld-linux-aarch64.so.1",
                     "lib64/ld-linux-aarch64.so.1",
                     "lib/aarch64-linux-gnu/ld-linux-aarch64.so.1",
@@ -1067,21 +1093,21 @@ public final class RootlessRuntimeEngine {
                     "lib/ld-musl-aarch64.so.1"
             };
         } else if ("armv7".equals(arch) || "armhf".equals(arch) || "armv8".equals(arch) || "arm".equals(arch)) {
-            candidates = new String[]{
+            candidates = new String[] {
                     "lib/ld-linux-armhf.so.3",
                     "lib/arm-linux-gnueabihf/ld-linux-armhf.so.3",
                     "usr/lib/arm-linux-gnueabihf/ld-linux-armhf.so.3",
                     "lib/ld-musl-armhf.so.1"
             };
         } else if ("x86".equals(arch) || "i386".equals(arch)) {
-            candidates = new String[]{
+            candidates = new String[] {
                     "lib/ld-linux.so.2",
                     "lib/i386-linux-gnu/ld-linux.so.2",
                     "usr/lib/i386-linux-gnu/ld-linux.so.2",
                     "lib/ld-musl-i386.so.1"
             };
         } else {
-            candidates = new String[]{
+            candidates = new String[] {
                     "lib64/ld-linux-x86-64.so.2",
                     "lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
                     "usr/lib64/ld-linux-x86-64.so.2",
@@ -1099,8 +1125,10 @@ public final class RootlessRuntimeEngine {
     }
 
     /**
-     * Resolves a path inside {@code rootfs} while safely re-rooting absolute or relative
-     * symlinks to stay strictly within {@code rootfs} (avoiding host symlink leaks).
+     * Resolves a path inside {@code rootfs} while safely re-rooting absolute or
+     * relative
+     * symlinks to stay strictly within {@code rootfs} (avoiding host symlink
+     * leaks).
      */
     public static File resolvePathInsideRootfs(File rootfs, String relativeOrGuestPath) {
         if (rootfs == null || relativeOrGuestPath == null || relativeOrGuestPath.trim().isEmpty()) {
@@ -1187,7 +1215,8 @@ public final class RootlessRuntimeEngine {
                     if (!resolvedBase.startsWith(rootCanonical)) {
                         return null;
                     }
-                    StringBuilder rest = new StringBuilder(rootCanonical.relativize(resolvedBase).toString().replace('\\', '/'));
+                    StringBuilder rest = new StringBuilder(
+                            rootCanonical.relativize(resolvedBase).toString().replace('\\', '/'));
                     for (int j = i + 1; j < parts.length; j++) {
                         if (rest.length() > 0) {
                             rest.append('/');
@@ -1206,7 +1235,7 @@ public final class RootlessRuntimeEngine {
     private static String buildRootfsLibraryPaths(File rootfs, String triple, File bundleLibDir) {
         List<String> dirs = new ArrayList<>();
         dirs.add(bundleLibDir.getAbsolutePath());
-        String[] rels = new String[]{
+        String[] rels = new String[] {
                 "lib/" + triple,
                 "usr/lib/" + triple,
                 "lib",

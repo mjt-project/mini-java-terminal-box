@@ -64,8 +64,7 @@ public class ProotOrchestrator {
         RootlessRuntimeEngine.resetRuntimeStateForTests();
     }
 
-    private static final String PYTHON3_PTY_SCRIPT =
-            "import errno,fcntl,os,pty,select,signal,struct,sys,termios\n"
+    private static final String PYTHON3_PTY_SCRIPT = "import errno,fcntl,os,pty,select,signal,struct,sys,termios\n"
             + "def wall(fd,b):\n"
             + "    v=memoryview(b)\n"
             + "    while v:\n"
@@ -223,7 +222,8 @@ public class ProotOrchestrator {
                     prootExe.setExecutable(true, false);
                 }
                 String seccompCfg = ConfigManager.get("proot-seccomp", "auto");
-                ProotLaunchContext ctx = prepareProotLaunchContext(prootExe, rootfsDir, resolvedRootfs, shellPath, profile, seccompCfg);
+                ProotLaunchContext ctx = prepareProotLaunchContext(prootExe, rootfsDir, resolvedRootfs, shellPath,
+                        profile, seccompCfg);
 
                 if (!ptraceBlockedOnHost) {
                     RootlessRuntimeEngine.setActiveBackend(ExecutionBackend.PROOT, "ptrace");
@@ -246,7 +246,8 @@ public class ProotOrchestrator {
                     return;
                 }
                 if ("proot".equals(configuredBackend)) {
-                    RootlessRuntimeEngine.setActiveBackend(ExecutionBackend.HOST, "ptrace blocked; backend pinned to proot");
+                    RootlessRuntimeEngine.setActiveBackend(ExecutionBackend.HOST,
+                            "ptrace blocked; backend pinned to proot");
                     runHostFallbackConsole(baseDir, profile, interactive, lineListener);
                     return;
                 }
@@ -258,8 +259,8 @@ public class ProotOrchestrator {
     }
 
     private void bootNonPtraceRootless(String configuredBackend, String rootfsDir, File resolvedRootfs,
-                                       String shellPath, File baseDir, HostProfile profile,
-                                       boolean interactive, Consumer<String> lineListener) throws Exception {
+            String shellPath, File baseDir, HostProfile profile,
+            boolean interactive, Consumer<String> lineListener) throws Exception {
         StartupScriptManager.clearRestartMarker();
         MjtCliEngine.installGuestCliScripts(resolvedRootfs);
         MjtCliEngine.installHostBinScripts();
@@ -331,7 +332,7 @@ public class ProotOrchestrator {
     }
 
     private void runLifecycleProcess(ProcessBuilder pb, boolean interactive, Consumer<String> lineListener,
-                                     String readyMessage, String closedMessage) throws Exception {
+            String readyMessage, String closedMessage) throws Exception {
         if (interactive) {
             pb.inheritIO();
         } else {
@@ -399,7 +400,7 @@ public class ProotOrchestrator {
     }
 
     private void runHostFallbackConsole(File baseDir, HostProfile profile,
-                                        boolean interactive, Consumer<String> lineListener) {
+            boolean interactive, Consumer<String> lineListener) {
         if (!interactive) {
             OutputLogger.warning(I18n.t("engine.proot.host_fallback_plugin"));
             return;
@@ -451,8 +452,8 @@ public class ProotOrchestrator {
         final LaunchConfig launchConfig;
 
         ProotLaunchContext(boolean isTermuxNativeProot, File prootTmpDir, File l2sDir,
-                           boolean useLink2Symlink, boolean useSysvIpc, boolean useKillOnExit,
-                           LaunchConfig launchConfig) {
+                boolean useLink2Symlink, boolean useSysvIpc, boolean useKillOnExit,
+                LaunchConfig launchConfig) {
             this.isTermuxNativeProot = isTermuxNativeProot;
             this.prootTmpDir = prootTmpDir;
             this.l2sDir = l2sDir;
@@ -475,8 +476,8 @@ public class ProotOrchestrator {
     }
 
     private static ProotLaunchContext prepareProotLaunchContext(File prootExe, String rootfsDir, File resolvedRootfs,
-                                                                String shellPath, HostProfile profile,
-                                                                String seccompConfig) throws IOException {
+            String shellPath, HostProfile profile,
+            String seccompConfig) throws IOException {
         boolean isTermuxNativeProot = profile.isTermux() && isTermuxNativeBinary(prootExe, profile);
         File prootTmpDir = DistroProvisioner.resolveProotTmpDir();
         File l2sDir = prepareGuestDirectories(resolvedRootfs);
@@ -543,7 +544,7 @@ public class ProotOrchestrator {
     }
 
     private static boolean hasProotPython3Pty(File prootExe, String rootfsDir, File resolvedRootfs,
-                                              String shellPath, HostProfile profile, ProotLaunchContext ctx) {
+            String shellPath, HostProfile profile, ProotLaunchContext ctx) {
         String key = resolvedRootfs.getAbsolutePath();
         if (key.equals(cachedGuestPythonPtyRootfs)
                 && guestBinaryExists(resolvedRootfs, "usr/bin/python3", "usr/local/bin/python3", "bin/python3")) {
@@ -558,7 +559,8 @@ public class ProotOrchestrator {
                     ctx.useLink2Symlink, ctx.useSysvIpc, ctx.useKillOnExit);
             probeCmd.add("python3");
             probeCmd.add("-c");
-            probeCmd.add("import errno,fcntl,os,pty,select,signal,struct,sys,termios; m,s=pty.openpty(); os.close(m); os.close(s)");
+            probeCmd.add(
+                    "import errno,fcntl,os,pty,select,signal,struct,sys,termios; m,s=pty.openpty(); os.close(m); os.close(s)");
 
             ProcessBuilder pb = new ProcessBuilder(probeCmd).redirectErrorStream(true);
             pb.directory(MjtPaths.getBaseDir());
@@ -638,7 +640,7 @@ public class ProotOrchestrator {
     }
 
     private static String resolveGuestScriptFormat(File prootExe, String rootfsDir, File resolvedRootfs,
-                                                   HostProfile profile, ProotLaunchContext ctx) {
+            HostProfile profile, ProotLaunchContext ctx) {
         String key = resolvedRootfs.getAbsolutePath();
         if (key.equals(cachedGuestScriptRootfs) && guestBinaryExists(resolvedRootfs, "usr/bin/script", "bin/script")) {
             return cachedGuestScriptFmt;
@@ -648,8 +650,8 @@ public class ProotOrchestrator {
         }
         String marker = "__MJT_PTY_OK__";
         String[][] attempts = {
-            {"qefc", "script -qefc 'printf " + marker + "' /dev/null"},
-            {"qc", "script -q -c 'printf " + marker + "' /dev/null"}
+                { "qefc", "script -qefc 'printf " + marker + "' /dev/null" },
+                { "qc", "script -q -c 'printf " + marker + "' /dev/null" }
         };
         for (String[] attempt : attempts) {
             List<String> probeCmd = buildProotBaseCommand(
@@ -677,7 +679,7 @@ public class ProotOrchestrator {
             return null;
         }
         if (cachedHostScriptExe != null && cachedHostScriptFmt != null && new File(cachedHostScriptExe).canExecute()) {
-            return new String[]{cachedHostScriptExe, cachedHostScriptFmt};
+            return new String[] { cachedHostScriptExe, cachedHostScriptFmt };
         }
         String exe = findHostExecutable(profile, "script");
         if (exe == null) {
@@ -685,10 +687,10 @@ public class ProotOrchestrator {
         }
         String marker = "__MJT_PTY_OK__";
         List<String[]> candidates = new ArrayList<>();
-        candidates.add(new String[]{"qefc", exe, "-qefc", "printf " + marker, "/dev/null"});
-        candidates.add(new String[]{"qc", exe, "-q", "-c", "printf " + marker, "/dev/null"});
+        candidates.add(new String[] { "qefc", exe, "-qefc", "printf " + marker, "/dev/null" });
+        candidates.add(new String[] { "qc", exe, "-q", "-c", "printf " + marker, "/dev/null" });
         if (profile.getEnvironment() == HardwareProber.HostEnvironment.MACOS) {
-            candidates.add(new String[]{"bsd", exe, "-q", "/dev/null", "/bin/sh", "-c", "printf " + marker});
+            candidates.add(new String[] { "bsd", exe, "-q", "/dev/null", "/bin/sh", "-c", "printf " + marker });
         }
         for (String[] cand : candidates) {
             List<String> args = Arrays.asList(cand).subList(1, cand.length);
@@ -696,7 +698,7 @@ public class ProotOrchestrator {
             if (probeScriptSuccess(pb, marker)) {
                 cachedHostScriptExe = exe;
                 cachedHostScriptFmt = cand[0];
-                return new String[]{exe, cand[0]};
+                return new String[] { exe, cand[0] };
             }
         }
         return null;
@@ -751,7 +753,8 @@ public class ProotOrchestrator {
     }
 
     /**
-     * Trả về [rootfsDirName, shellPath] của PRoot hiện đang sẵn sàng trên host Linux, hoặc null nếu chưa cài
+     * Trả về [rootfsDirName, shellPath] của PRoot hiện đang sẵn sàng trên host
+     * Linux, hoặc null nếu chưa cài
      * hoặc host chặn ptrace / cấu hình không chọn PRoot.
      */
     public static String[] readHealthyActiveProfile() {
@@ -774,8 +777,10 @@ public class ProotOrchestrator {
     }
 
     /**
-     * Trả về [rootfsDirName, shellPath] từ {@code .mjt-box/profile} nếu rootfs hợp lệ
-     * (bất kể {@code ptrace} có bị chặn trên container hay không — dùng cho UserNS / Rootless LD_PRELOAD).
+     * Trả về [rootfsDirName, shellPath] từ {@code .mjt-box/profile} nếu rootfs hợp
+     * lệ
+     * (bất kể {@code ptrace} có bị chặn trên container hay không — dùng cho UserNS
+     * / Rootless LD_PRELOAD).
      */
     public static String[] readStoredHealthyRootfsProfile() {
         HostProfile profile = HardwareProber.probeHost();
@@ -803,7 +808,7 @@ public class ProotOrchestrator {
             }
             File rootfsDir = MjtPaths.resolve(rootfsName);
             if (DistroProvisioner.isRootfsHealthy(rootfsDir, shellPath)) {
-                return new String[]{rootfsName, shellPath};
+                return new String[] { rootfsName, shellPath };
             }
         } catch (Exception ignored) {
         }
@@ -812,38 +817,43 @@ public class ProotOrchestrator {
 
     /**
      * Tạo ProcessBuilder cho phiên SSH (interactive shell hoặc exec command),
-     * ưu tiên chạy bên trong Linux PRoot nếu đã cài đặt, hoặc dự phòng sang shell của máy chủ.
+     * ưu tiên chạy bên trong Linux PRoot nếu đã cài đặt, hoặc dự phòng sang shell
+     * của máy chủ.
      */
     public static ProcessBuilder createSshProcessBuilder(String shellMode, String execCommand,
-                                                         Map<String, String> sshEnv) throws IOException {
+            Map<String, String> sshEnv) throws IOException {
         return createSshProcessSpec(shellMode, execCommand, sshEnv).processBuilder;
     }
 
     /**
-     * Tạo ProcessBuilder + cờ realPty cho phiên SSH (interactive shell hoặc exec command).
+     * Tạo ProcessBuilder + cờ realPty cho phiên SSH (interactive shell hoặc exec
+     * command).
      */
     public static SshProcessSpec createSshProcessSpec(String shellMode, String execCommand,
-                                                      Map<String, String> sshEnv) throws IOException {
+            Map<String, String> sshEnv) throws IOException {
         return createSshProcessSpec(shellMode, execCommand, sshEnv, execCommand == null);
     }
 
     public static SshProcessSpec createSshProcessSpec(String shellMode, String execCommand,
-                                                      Map<String, String> sshEnv,
-                                                      boolean ptyRequested) throws IOException {
+            Map<String, String> sshEnv,
+            boolean ptyRequested) throws IOException {
         return createSshProcessSpec(shellMode, execCommand, sshEnv, ptyRequested, "mjt", "mjt-box", "auto");
     }
 
     /**
-     * Tạo ProcessBuilder + cờ realPty cho phiên SSH (interactive shell hoặc exec command).
-     * Đặt thư mục gốc nơi MJT Box khởi chạy làm HOME &amp; thư mục làm việc mặc định,
-     * đồng thời cấu hình dấu nhắc theo mẫu {@code <user>@<host>:<cwd>$ } (hoặc {@code >}).
+     * Tạo ProcessBuilder + cờ realPty cho phiên SSH (interactive shell hoặc exec
+     * command).
+     * Đặt thư mục gốc nơi MJT Box khởi chạy làm HOME &amp; thư mục làm việc mặc
+     * định,
+     * đồng thời cấu hình dấu nhắc theo mẫu {@code <user>@<host>:<cwd>$ } (hoặc
+     * {@code >}).
      */
     public static SshProcessSpec createSshProcessSpec(String shellMode, String execCommand,
-                                                      Map<String, String> sshEnv,
-                                                      boolean ptyRequested,
-                                                      String promptUser,
-                                                      String promptHost,
-                                                      String promptSymbol) throws IOException {
+            Map<String, String> sshEnv,
+            boolean ptyRequested,
+            String promptUser,
+            String promptHost,
+            String promptSymbol) throws IOException {
         String mode = shellMode == null ? "auto" : shellMode.trim().toLowerCase(Locale.ROOT);
         HostProfile profile = HardwareProber.probeHost();
         File rawBaseDir = MjtPaths.getBaseDir();
@@ -916,7 +926,8 @@ public class ProotOrchestrator {
                             pb.environment().put("HOME", "/workspace");
                             pb.environment().put("USER", safeUser);
                             pb.environment().put("MJT_SESSION", "ssh");
-                            applySshPromptEnvironment(pb.environment(), shellPath, false, safeUser, safeHost, resolvedSym);
+                            applySshPromptEnvironment(pb.environment(), shellPath, false, safeUser, safeHost,
+                                    resolvedSym);
                             applySafeSshEnv(pb.environment(), sshEnv, false);
                             return new SshProcessSpec(pb, true, "guest-python3");
                         }
@@ -958,7 +969,8 @@ public class ProotOrchestrator {
                             return new SshProcessSpec(pb, true, "host-python3");
                         }
 
-                        String guestScriptFmt = resolveGuestScriptFormat(prootExe, rootfsDir, resolvedRootfs, profile, ctx);
+                        String guestScriptFmt = resolveGuestScriptFormat(prootExe, rootfsDir, resolvedRootfs, profile,
+                                ctx);
                         if (guestScriptFmt != null) {
                             List<String> cmd = new ArrayList<>(prootBaseCmd);
                             appendScriptPtyArgs(cmd, "script", guestScriptFmt, Arrays.asList(shellPath, "-i"));
@@ -971,7 +983,8 @@ public class ProotOrchestrator {
                             pb.environment().put("HOME", "/workspace");
                             pb.environment().put("USER", safeUser);
                             pb.environment().put("MJT_SESSION", "ssh");
-                            applySshPromptEnvironment(pb.environment(), shellPath, false, safeUser, safeHost, resolvedSym);
+                            applySshPromptEnvironment(pb.environment(), shellPath, false, safeUser, safeHost,
+                                    resolvedSym);
                             applySafeSshEnv(pb.environment(), sshEnv, false);
                             return new SshProcessSpec(pb, true, "guest-script");
                         }
@@ -1007,7 +1020,8 @@ public class ProotOrchestrator {
                             pb.environment().putAll(prootEnv);
                             pb.environment().put("USER", safeUser);
                             pb.environment().put("MJT_SESSION", "ssh");
-                            applySshPromptEnvironment(pb.environment(), shellPath, false, safeUser, safeHost, resolvedSym);
+                            applySshPromptEnvironment(pb.environment(), shellPath, false, safeUser, safeHost,
+                                    resolvedSym);
                             applySafeSshEnv(pb.environment(), sshEnv, false);
                             return new SshProcessSpec(pb, true, "host-script");
                         }
@@ -1043,7 +1057,8 @@ public class ProotOrchestrator {
             }
         }
 
-        // Tier 2 / Tier 3 Rootless SSH (UserNS or LD_PRELOAD fakechroot+fakeroot-tcp) when PRoot unavailable or disabled
+        // Tier 2 / Tier 3 Rootless SSH (UserNS or LD_PRELOAD fakechroot+fakeroot-tcp)
+        // when PRoot unavailable or disabled
         String configuredBackend = ProotConfigManager.getConfig().getExecutionBackend();
         if (!"host".equals(mode) && !"proot".equals(mode) && !"host".equals(configuredBackend)
                 && profile.isLinuxKernel()) {
@@ -1148,11 +1163,12 @@ public class ProotOrchestrator {
     }
 
     private static void configureHostCliEnvironment(Map<String, String> env, String hostHome,
-                                                    String cliBinDir, boolean pythonPtyWrapper) {
+            String cliBinDir, boolean pythonPtyWrapper) {
         env.put("MJT_WORKSPACE", hostHome);
         env.put("MJT_SESSION", "ssh");
         String existingPath = env.getOrDefault("PATH", "/usr/local/bin:/usr/bin:/bin");
-        String updatedPath = existingPath.contains(cliBinDir) ? existingPath : (cliBinDir + File.pathSeparator + existingPath);
+        String updatedPath = existingPath.contains(cliBinDir) ? existingPath
+                : (cliBinDir + File.pathSeparator + existingPath);
         if (pythonPtyWrapper) {
             env.put("MJT_GUEST_PATH", updatedPath);
         } else {
@@ -1188,8 +1204,8 @@ public class ProotOrchestrator {
     }
 
     private static void applySshPromptEnvironment(Map<String, String> env, String shellPath,
-                                                  boolean checkHostDash,
-                                                  String safeUser, String safeHost, String sym) {
+            boolean checkHostDash,
+            String safeUser, String safeHost, String sym) {
         env.remove("ENV");
         env.put("HISTFILE", "/tmp/.mjt_ssh_history");
         String lowerShell = shellPath != null ? shellPath.toLowerCase(Locale.ROOT) : "";
@@ -1221,11 +1237,11 @@ public class ProotOrchestrator {
     }
 
     private static void applySafeSshEnv(Map<String, String> targetEnv, Map<String, String> sshEnv,
-                                        boolean allowLocaleCopy) {
+            boolean allowLocaleCopy) {
         if (sshEnv != null && !sshEnv.isEmpty()) {
             String[] keys = allowLocaleCopy
-                    ? new String[]{"TERM", "LANG", "LC_ALL", "COLORTERM", "COLUMNS", "LINES"}
-                    : new String[]{"TERM", "COLORTERM", "COLUMNS", "LINES"};
+                    ? new String[] { "TERM", "LANG", "LC_ALL", "COLORTERM", "COLUMNS", "LINES" }
+                    : new String[] { "TERM", "COLORTERM", "COLUMNS", "LINES" };
             for (String key : keys) {
                 String val = sshEnv.get(key);
                 if (val != null && !val.trim().isEmpty()) {
@@ -1256,10 +1272,11 @@ public class ProotOrchestrator {
     }
 
     /**
-     * Quyết định cấu hình Seccomp ưu tiên theo từng loại môi trường và cấu hình người dùng.
+     * Quyết định cấu hình Seccomp ưu tiên theo từng loại môi trường và cấu hình
+     * người dùng.
      */
     public static boolean resolvePreferredDisableSeccomp(HostProfile profile, boolean isTermuxNativeProot,
-                                                         String seccompConfig) {
+            String seccompConfig) {
         String cfg = seccompConfig == null ? "auto" : seccompConfig.trim().toLowerCase(Locale.ROOT);
         if ("true".equals(cfg) || "on".equals(cfg) || "enabled".equals(cfg)) {
             return false;
@@ -1267,19 +1284,21 @@ public class ProotOrchestrator {
         if ("false".equals(cfg) || "off".equals(cfg) || "disabled".equals(cfg)) {
             return true;
         }
-        // Termux PRoot bản native đã vá Android seccomp; bật seccomp trước để đạt tốc độ cao và tránh lệch syscall
+        // Termux PRoot bản native đã vá Android seccomp; bật seccomp trước để đạt tốc
+        // độ cao và tránh lệch syscall
         if (profile.isTermux() && isTermuxNativeProot) {
             return false;
         }
-        // Container (Docker/Panel) hoặc static PRoot trên Android dễ đụng filter seccomp của kernel host
+        // Container (Docker/Panel) hoặc static PRoot trên Android dễ đụng filter
+        // seccomp của kernel host
         return true;
     }
 
     private static LaunchConfig negotiateLaunchConfig(File prootExe, File resolvedRootfs, String shellPath,
-                                                      HostProfile profile, boolean isTermuxNativeProot,
-                                                      File prootTmpDir, File l2sDir,
-                                                      boolean useLink2Symlink, boolean useSysvIpc, boolean useKillOnExit,
-                                                      String seccompConfig) throws IOException {
+            HostProfile profile, boolean isTermuxNativeProot,
+            File prootTmpDir, File l2sDir,
+            boolean useLink2Symlink, boolean useSysvIpc, boolean useKillOnExit,
+            String seccompConfig) throws IOException {
         boolean preferredDisableSeccomp = resolvePreferredDisableSeccomp(profile, isTermuxNativeProot, seccompConfig);
         List<String> fullBinds = collectBindMounts(profile, false);
         List<String> minimalBinds = collectBindMounts(profile, true);
@@ -1324,14 +1343,16 @@ public class ProotOrchestrator {
             }
             if (isPtraceDeniedError(probeError)) {
                 ptraceFailures++;
-                // After testing seccomp disabled vs enabled on full binds and both fail ptrace(TRACEME), skip redundant bind retries
+                // After testing seccomp disabled vs enabled on full binds and both fail
+                // ptrace(TRACEME), skip redundant bind retries
                 if (ptraceFailures >= (explicitSeccomp ? 1 : 2)) {
                     break;
                 }
             }
         }
 
-        // One extra sanity probe without --kill-on-exit / --link2symlink in case container blocks PR_SET_PDEATHSIG
+        // One extra sanity probe without --kill-on-exit / --link2symlink in case
+        // container blocks PR_SET_PDEATHSIG
         if (lastFailure.length() > 0 && (useKillOnExit || useLink2Symlink || useSysvIpc)) {
             LaunchConfig stripped = new LaunchConfig(minimalBinds, true);
             if (runProotSmokeTest(prootExe, resolvedRootfs, shellPath, profile,
@@ -1401,10 +1422,10 @@ public class ProotOrchestrator {
     }
 
     private static String runProotSmokeTest(File prootExe, File resolvedRootfs, String shellPath,
-                                     HostProfile profile, boolean isTermuxNativeProot,
-                                     File prootTmpDir, File l2sDir,
-                                     boolean useLink2Symlink, boolean useSysvIpc, boolean useKillOnExit,
-                                     LaunchConfig config) {
+            HostProfile profile, boolean isTermuxNativeProot,
+            File prootTmpDir, File l2sDir,
+            boolean useLink2Symlink, boolean useSysvIpc, boolean useKillOnExit,
+            LaunchConfig config) {
         try {
             List<String> cmd = buildProotBaseCommand(
                     prootExe, resolvedRootfs, MjtPaths.getBaseDir().getAbsolutePath(),
@@ -1446,8 +1467,8 @@ public class ProotOrchestrator {
     private static List<String> collectBindMounts(HostProfile profile, boolean minimalOnly) {
         List<String> binds = new ArrayList<>();
         String[] candidates = minimalOnly
-                ? new String[]{"/proc", "/dev"}
-                : new String[]{"/proc", "/dev", "/sys", "/dev/pts", "/dev/shm"};
+                ? new String[] { "/proc", "/dev" }
+                : new String[] { "/proc", "/dev", "/sys", "/dev/pts", "/dev/shm" };
 
         for (String b : candidates) {
             File f = new File(b);
@@ -1463,15 +1484,15 @@ public class ProotOrchestrator {
     }
 
     private static List<String> buildProotBaseCommand(File prootExe, File resolvedRootfs, String hostWorkspace,
-                                               List<String> bindPaths,
-                                               boolean useLink2Symlink, boolean useSysvIpc, boolean useKillOnExit) {
+            List<String> bindPaths,
+            boolean useLink2Symlink, boolean useSysvIpc, boolean useKillOnExit) {
         return buildProotBaseCommand(prootExe, resolvedRootfs, hostWorkspace, "/root",
                 bindPaths, useLink2Symlink, useSysvIpc, useKillOnExit);
     }
 
     private static List<String> buildProotBaseCommand(File prootExe, File resolvedRootfs, String hostWorkspace,
-                                               String workingDir, List<String> bindPaths,
-                                               boolean useLink2Symlink, boolean useSysvIpc, boolean useKillOnExit) {
+            String workingDir, List<String> bindPaths,
+            boolean useLink2Symlink, boolean useSysvIpc, boolean useKillOnExit) {
         List<String> command = new ArrayList<>();
         command.add(prootExe.getAbsolutePath());
         if (useLink2Symlink) {
@@ -1621,7 +1642,7 @@ public class ProotOrchestrator {
                 }
                 File etcDir = new File(resolvedRootfs, "etc");
                 if (etcDir.exists()) {
-                    String[] arches = {"x86_64", "aarch64", "armhf", "armv7", "x86"};
+                    String[] arches = { "x86_64", "aarch64", "armhf", "armv7", "x86" };
                     String ldPaths = ldBuilder.toString();
                     for (String arch : arches) {
                         File ldPathFile = new File(etcDir, "ld-musl-" + arch + ".path");
@@ -1642,7 +1663,7 @@ public class ProotOrchestrator {
         File confDir = new File(jvm, "conf");
         File secDir = new File(confDir, "security");
         File polDir = new File(secDir, "policy");
-        for (File d : new File[]{confDir, secDir, polDir, policyUnlimited}) {
+        for (File d : new File[] { confDir, secDir, polDir, policyUnlimited }) {
             d.setReadable(true, false);
             d.setExecutable(true, false);
         }
@@ -1655,9 +1676,10 @@ public class ProotOrchestrator {
     }
 
     private static void configureEnvironment(Map<String, String> env, HostProfile profile, boolean isTermuxNativeProot,
-                                      String rootfsDir, File resolvedRootfs, File prootTmpDir,
-                                      File l2sDir, boolean disableSeccomp, boolean interactive) {
-        // Loại bỏ LD_PRELOAD (VD: libtermux-exec.so trên Termux) để không làm lỗi execve trong PRoot guest
+            String rootfsDir, File resolvedRootfs, File prootTmpDir,
+            File l2sDir, boolean disableSeccomp, boolean interactive) {
+        // Loại bỏ LD_PRELOAD (VD: libtermux-exec.so trên Termux) để không làm lỗi
+        // execve trong PRoot guest
         env.remove("LD_PRELOAD");
         if (!isTermuxNativeProot) {
             env.remove("PROOT_LOADER");
@@ -1744,7 +1766,8 @@ public class ProotOrchestrator {
     }
 
     /**
-     * Gửi một dòng lệnh vào stdin của phiên PRoot đang chạy ở chế độ không tương tác.
+     * Gửi một dòng lệnh vào stdin của phiên PRoot đang chạy ở chế độ không tương
+     * tác.
      */
     public synchronized boolean sendInput(String command) {
         Process proc = this.prootProcess;
@@ -1793,10 +1816,11 @@ public class ProotOrchestrator {
         RootlessRuntimeEngine.stopManagedDaemons();
     }
 
-    private static SshProcessSpec createNonPtraceSshProcessSpec(String configuredBackend, String rootfsDir, String shellPath,
-                                                              String execCommand, Map<String, String> sshEnv,
-                                                              boolean ptyRequested, String safeUser, String safeHost,
-                                                              String promptSymbol, File baseDir, HostProfile profile) {
+    private static SshProcessSpec createNonPtraceSshProcessSpec(String configuredBackend, String rootfsDir,
+            String shellPath,
+            String execCommand, Map<String, String> sshEnv,
+            boolean ptyRequested, String safeUser, String safeHost,
+            String promptSymbol, File baseDir, HostProfile profile) {
         File resolvedRootfs = MjtPaths.resolve(rootfsDir);
         if (!resolvedRootfs.isDirectory()) {
             return null;
@@ -1863,11 +1887,11 @@ public class ProotOrchestrator {
     }
 
     private static SshProcessSpec wrapGuestCommandForInteractiveSsh(List<String> launcherPrefix, String shellPath,
-                                                                  File resolvedRootfs, File baseDir, HostProfile profile,
-                                                                  String safeUser, String safeHost, String resolvedSym,
-                                                                  Map<String, String> sshEnv, boolean ptyRequested,
-                                                                  boolean preloadMode, PreloadSessionSpec preload,
-                                                                  String guestPath, String backendId, String labelPrefix) {
+            File resolvedRootfs, File baseDir, HostProfile profile,
+            String safeUser, String safeHost, String resolvedSym,
+            Map<String, String> sshEnv, boolean ptyRequested,
+            boolean preloadMode, PreloadSessionSpec preload,
+            String guestPath, String backendId, String labelPrefix) {
         File resolvedGuestShell = preloadMode
                 ? RootlessRuntimeEngine.resolvePathInsideRootfs(resolvedRootfs, shellPath)
                 : null;
@@ -1954,9 +1978,9 @@ public class ProotOrchestrator {
     }
 
     public static List<String> buildIsolatedScriptTargetCommand(List<String> launcherPrefix,
-                                                                List<String> trailingArgs,
-                                                                Map<String, String> innerEnv,
-                                                                boolean unsetPreloadAndLibPath) {
+            List<String> trailingArgs,
+            Map<String, String> innerEnv,
+            boolean unsetPreloadAndLibPath) {
         List<String> targetCmd = new ArrayList<>();
         targetCmd.add("env");
         if (unsetPreloadAndLibPath) {
@@ -1994,8 +2018,10 @@ public class ProotOrchestrator {
     }
 
     /**
-     * Runs a one-shot command inside Host Shell Fallback (or active rootless backend) when no background
-     * interactive shell process is running (used by Paper's {@code /mjtbox exec} in fallback mode).
+     * Runs a one-shot command inside Host Shell Fallback (or active rootless
+     * backend) when no background
+     * interactive shell process is running (used by Paper's {@code /mjtbox exec} in
+     * fallback mode).
      */
     public static int executeOneShotCommand(String shellCommand, Consumer<String> lineConsumer) {
         if (shellCommand == null || shellCommand.trim().isEmpty()) {
